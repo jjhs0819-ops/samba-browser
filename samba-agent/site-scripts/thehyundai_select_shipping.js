@@ -18,8 +18,9 @@ const open = linesOf(await tree()).find(l => /\] button "배송정보 변경"$/.
 if (!open) return fail('배송정보 변경 버튼 없음', { order_tab: tab })
 await page.click(parseInt(open.slice(1)))
 if (!(await page.waitFor('배송지 추가', 6000))) return fail('배송지 목록 안 열림', { order_tab: tab })
-await sleep(500)
-const tr = await tree()
+// 목록이 늦게 그려지면 0/0 으로 읽고 신규 입력으로 빠졌다(실기 11-10 6B50C0) — '선택' 버튼이 뜰 때까지 기다린다
+let tr = ''
+for (let i = 0; i < 16; i++) { await sleep(500); tr = await tree(); if (linesOf(tr).some(l => /\] button "선택"$/.test(l))) break }
 const t = textOf(tr)
 const body = t.slice(t.indexOf('배송지 추가') + 6)
 // 항목 = '선택' 으로 끝나는 덩어리. '선택' 버튼은 화면 순서대로 항목과 짝이다
