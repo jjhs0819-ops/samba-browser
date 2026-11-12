@@ -89,7 +89,7 @@ if (!OF.test(ou)) return { ...skip('주문서로 못 감: ' + ou.slice(0,80)),er
 const tr=(await page.get({})).tree
 const t=(tr.split('PAGE TEXT:')[1]||'').replace(/\s+/g,' ')
 const items=[...tr.matchAll(/link "(.*?)(?: 옵션 ([^"]+?)(?: 수량(?: (\d+)개?)?)?)?" href=\/goods\/detail\/(\d+)/g)],it=items[0],tq=t.match(/ 옵션 (.+?) 수량 (\d+)개/)
-if (it?.[2]) it[2]=it[2].replace(/\s*수량\s*$/,'')
+if (it?.[2]) it[2]=it[2].replace(/\s*수량?\s*$/,'')
 if (it&&!it[3]&&tq&&tq[1].startsWith(it[2]||'')) { it[2]=tq[1]; it[3]=tq[2] }
 const selected=it ? it[2].trim() : null
 const order_item=it ? `${it[1]} 옵션 ${it[2]} 수량 ${it[3]} (${it[4]})` : null

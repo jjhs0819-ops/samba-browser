@@ -72,6 +72,8 @@ const wk = key(addr)
 let pick = results.filter(l => zipWant && l.includes('우편번호' + zipWant))
 if (pick.length !== 1) pick = results.filter(l => wk && key((l.match(/도로명(.*?)지번/) || [])[1]) === wk)
 if (pick.length !== 1 && results.length === 1) pick = results
+// 같은 도로명·같은 우편번호가 건물명만 달리 두 줄로 나온다('금산로 1570' / '금산로 1570 (금성 아파트)', 실기 11-12 714D3D) — 같은 곳이라 첫 줄
+if (pick.length > 1 && new Set(pick.map(l => (l.match(/우편번호(\d{5})/) || [])[1])).size === 1) pick = [pick[0]]
 if (pick.length !== 1) return fail(`주소 검색 결과 ${results.length}건 중 하나로 못 고름`, { order_tab: tab })
 const zip = (pick[0].match(/우편번호(\d{5})/) || [])[1] || null
 // 결과를 고르면 상세 주소 칸과 그 아래 '배송지 저장'(창)이 늦게 그려진다 — 최대 6초, 3초째 한 번 더 고름.
