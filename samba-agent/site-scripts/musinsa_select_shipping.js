@@ -1,4 +1,5 @@
 // 2026-09-26 점검: 주문서 탭을 '가장 최근 것'으로 고르지 않는다 — args.tab, 없으면 레인에 하나뿐인 무신사 주문서(여럿이면 멈춘다, 197←196 사고). 나머지 흐름은 실적(runs/fails 0) 그대로.
+// 2026-11-13: 라자다 G2L 번호 이름(숫자 6자리+)은 목록 줄 이름이 정확히 같을 때만 고른다 — 주소만 같은 남의 배송지를 고르고 '앞 8자...' 되읽기로 통과해 13건이 남의 G2L 번호로 결제됐다(11-11 반스 사고).
 // 주문서 배송지 변경: 팝업(있으면 재사용)에서 이름·주소 맞는 기존 배송지 선택. 신규 등록 안 함
 const out={ok:false,found:false,name:null,address:null,note:null};
 async function G(o){for(let i=0;i<6;i++){try{return await page.get(o||{});}catch(e){await sleep(400);}}throw new Error('busy');}
@@ -11,6 +12,7 @@ const esc=s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
 const nmRe=new RegExp(nm.split('').map(esc).join('[*xX·]?'));
 // 주문서는 8자 넘는 이름을 '앞 8자...'로 줄여 보인다(실기 11-01 라자다 10자리 번호 이름 → 앞 8자...) — 앞 5자 이상이 같으면 같은 이름
 const nmCut=s=>{const m=String(s||'').match(/^(.{5,})(?:\.\.\.|…)$/);return !!m&&nm.startsWith(m[1]);};
+const strictName=/^\d{6,}$/.test(nm);
 const nmMask=nm.length>1?new RegExp('^'+esc(nm[0])+'[*xX]'+(nm.length>2?esc(nm[nm.length-1]):'')+'$'):/$^/;
 let list=await tabs.list();
 const __ofs=list.filter(t=>t.url&&t.url.includes('/order/order-form'));const __one=args.tab?__ofs.find(t=>t.id===args.tab):__ofs.length===1?__ofs[0]:null;
@@ -42,8 +44,8 @@ function pick(rs,needName){
   let best=null,bs=-1;
   for(const r of rs){
     const t=r.tx,first=(t.split(' ')[0]||'');
-    const nameOk=!!nm&&(t.includes(nm)||nmRe.test(t)||nmMask.test(first));
-    if(needName&&!nameOk)continue;
+    const nameOk=!!nm&&(strictName?t.includes(nm):(t.includes(nm)||nmRe.test(t)||nmMask.test(first)));
+    if((needName||strictName)&&!nameOk)continue;
     const hit=toks.filter(k=>t.includes(k)).length;
     if(!needName&&toks.length&&hit<Math.max(2,toks.length-1))continue;
     const s=hit+(nameOk?2:0);

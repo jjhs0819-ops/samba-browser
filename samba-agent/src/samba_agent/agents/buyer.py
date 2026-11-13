@@ -143,6 +143,9 @@ def lotteon_safe_name(name: object) -> str:
     return re.sub(r'\s+', ' ', re.sub(r'[()]', ' ', str(name or ''))).strip()
 
 
+_LAZADA_NO_RE = re.compile(r'LAZADA\s*\(\s*(\d+)\s*\)', re.IGNORECASE)
+
+
 def shipping_matches(expected: dict[str, object], applied: dict[str, object]) -> bool:
     """넣은 배송지와 사이트가 되읽어 준 배송지가 같은 곳인가.
 
@@ -151,6 +154,16 @@ def shipping_matches(expected: dict[str, object], applied: dict[str, object]) ->
     "서울 중구 세종대로 110 (서울특별시청)" 으로 되읽어 정확 비교가 어긋났다).
     """
     if _norm(str(expected.get('name', ''))) != _norm(str(applied.get('name', ''))):
+        return False
+    # 라자다 배대지 — 되읽은 배송지에 LAZADA(번호)가 보이면 넣으려던 G2L 번호와 같아야 한다.
+    # 주소가 모두 같은 배대지라 주소 대조만으로는 남의 G2L 배송지를 걸러내지 못한다(실기 2026-11-11 반스 13건 오결제)
+    want_g2l = _LAZADA_NO_RE.findall(
+        f'{expected.get("address") or ""} {expected.get("address_detail") or ""}'
+    )
+    got_g2l = _LAZADA_NO_RE.findall(
+        f'{applied.get("address") or ""} {applied.get("address_detail") or ""}'
+    )
+    if want_g2l and got_g2l and set(got_g2l) != {want_g2l[-1]}:
         return False
     # 호수 — 되읽은 주소에 'NNN호'가 보이면 넣으려던 호수와 같아야 한다(실기 29CM: 1층 101호 / 1층 102호가 함께 있다)
     want_ho = re.findall(r'(\d+)\s*호', str(expected.get('address_detail') or ''))
