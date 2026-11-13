@@ -1107,8 +1107,10 @@ def size_numbers(text: str) -> set[str]:
     return {n for n in _SIZE_NUM_RE.findall(text) if 2 <= len(n.replace('.', '')) <= 4}
 
 
+# XXXS·2XS·3XS·5XL 도 사이즈 글자로 본다 — 빠져 있으면 'XXXS' 가 사이즈 없는 글자로 보여
+# 'XXS' 포함 매칭을 통과한다(실기 2026-11-13 무신사 룰루레몬: XXS 주문에 XXXS 를 결제)
 _SIZE_LETTER_RE = re.compile(
-    r'(?<![A-Za-z])(XXS|XS|S|M|L|XL|XXL|XXXL|2XL|3XL|4XL|FREE|ONE)(?![A-Za-z])'
+    r'(?<![A-Za-z])(XXXXS|XXXS|XXS|XS|S|M|L|XL|XXL|XXXL|XXXXL|[2-4]XS|[2-5]XL|FREE|ONE)(?![A-Za-z])'
 )
 
 
@@ -1125,7 +1127,7 @@ def size_letters(text: str) -> set[str]:
     return {_SIZE_LETTER_SAME.get(x, x) for x in _SIZE_LETTER_RE.findall(upper)}
 
 
-_SIZE_LETTER_SAME = {'XXL': '2XL', 'XXXL': '3XL'}
+_SIZE_LETTER_SAME = {'XXL': '2XL', 'XXXL': '3XL', 'XXXXL': '4XL', 'XXS': '2XS', 'XXXS': '3XS', 'XXXXS': '4XS'}
 
 
 def size_letter_options(options: list[str], wanted: str | None) -> list[str]:
