@@ -7,6 +7,10 @@ const linesOf = tr => tr.split('PAGE TEXT')[0].split('\n').filter(l => /^\[\d+\]
 const textOf = tr => (tr.split('PAGE TEXT:')[1] || '').replace(/\s+/g, ' ')
 const norm = s => String(s || '').replace(/[\s()·,-]/g, '')
 const key = s => { const m = String(s || '').match(/([가-힣A-Za-z0-9.]+(?:로|길))\s*(\d+(?:-\d+)?)/); return m ? m[1] + m[2] : '' }
+// 더현대가 11-13부터 목록·주문서의 받는 분(장*훈)·건물번호·상세(*******)를 가린다 — 가린 글자는 아무 글자로 보고, 주소는 가린 앞 도로명만 대조
+const mEq = (s, w) => { s = norm(s); w = norm(w); return s === w || (s.includes('*') && s.length === w.length && [...s].every((c, i) => c === '*' || c === w[i])) }
+const stOf = s => (String(s || '').split('*')[0].match(/([가-힣A-Za-z0-9.]+(?:로|길))\s*$/) || [])[1] || ''
+const masked = s => /\*{3,}/.test(String(s || ''))
 const fail = (note, x) => ({ ok: false, note, ...(x || {}) })
 const name = String(args.name || '').trim(), addr = String(args.address || '').trim(), det = String(args.address_detail || '').trim()
 const cand = (await tabs.list()).filter(t => OF.test(t.url || '') && (!args.tab || t.id === args.tab))
@@ -27,12 +31,13 @@ const body = t.slice(t.indexOf('배송지 추가') + 6)
 const blocks = body.split(/ 선택(?= |$)/).map(s => s.trim()).filter(s => / \/ /.test(s))
 const pickBtns = linesOf(tr).filter(l => /\] button "선택"$/.test(l))
 if (!blocks.length || blocks.length !== pickBtns.length) { await close(); return fail(`목록 해석 실패(${blocks.length}/${pickBtns.length})`, { order_tab: tab }) }
-const wantKey = key(addr), wantDet = norm(det)
+const wantKey = key(addr), wantDet = norm(det), wSt = (addr.match(/([가-힣A-Za-z0-9.]+(?:로|길))\s*\d/) || [])[1] || ''
+const adOk = t => (!!wantKey && key(t) === wantKey) || (masked(t) && !!wSt && stOf(t) === wSt)
 // 주소록 '수정'은 배송지명을 옛 고객 그대로 두고 받는 분만 바꾼다('차승화 / 이상구') — 배송지명이 같은 줄이 없으면 받는 분으로 찾는다(실기 11-06 5BC579)
 const findBy = whoOf => blocks.findIndex(b => {
-  if (norm(whoOf(b)) !== norm(name)) return false
+  if (!mEq(whoOf(b), name)) return false
   const tail = b.replace(/ 배송요청사항:.*$/, '')
-  return !!wantKey && key(tail) === wantKey && (!wantDet || norm(tail).includes(wantDet))
+  return adOk(tail.replace(/^.*?\]\s*/, '')) && (!wantDet || masked(tail) || norm(tail).includes(wantDet))
 })
 let hit = findBy(b => b.split(' / ')[0].trim())
 if (hit < 0) hit = findBy(b => (b.split(' / ')[1] || '').split(/ 기본| 수정/)[0])
@@ -44,6 +49,7 @@ await close()
 const ot = textOf(await tree())
 const sec = (ot.split('배송지 정보')[1] || '').split('배송정보 변경')[0].trim()
 const zip = (sec.match(/\((\d{5})\)/) || [])[1] || null
-const shownName = name && sec.replace(/\s/g, '').startsWith(name.replace(/\s/g, '')) ? name : sec.split(/ |기본/)[0]
-const shownAddr = sec.replace(/^.*?\(\d{5}\)\s*/, '')
+const sh = sec.replace(/^.*?\(\d{5}\)\s*/, ''), nmOk = name && (sec.replace(/\s/g, '').startsWith(name.replace(/\s/g, '')) || mEq(sec.split(/ 기본| 0\d\d-/)[0], name))
+const shownName = nmOk ? name : sec.split(/ |기본/)[0]
+const shownAddr = nmOk && masked(sh) && adOk(sh) ? addr : sh
 return { ok: true, name: shownName, address: shownAddr, zip, order_tab: tab, note: null }

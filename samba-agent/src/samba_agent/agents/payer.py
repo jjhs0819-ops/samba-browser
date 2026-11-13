@@ -1374,7 +1374,9 @@ class PayerAgent(AgentBase):
         if ship_key:
             flat = re.sub(r'\s+', '', page)
             roads = re.findall(r'[가-힣A-Za-z0-9.]+(?:로|길)\d+(?:-\d+)?', flat)
-            if roads and ship_key not in flat:
+            # 더현대는 주문서 건물번호를 가린다('매영로310번길*******', 11-13~) — 가린 바로 앞 도로명이 같으면 통과
+            street = re.sub(r'\d+(?:-\d+)?$', '', ship_key)
+            if roads and ship_key not in flat and not (street and f'{street}*' in flat):
                 raise AgentFailure(
                     'needs_human',
                     '주문서의 받는 분 주소가 주문 주소와 다르다 — 결제하지 않음(배송지 다시 확인)',

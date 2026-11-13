@@ -10,6 +10,10 @@ const valOf = l => ((l || '').match(/value="([^"]*)"/) || [])[1] || ''
 const norm = s => String(s || '').replace(/[\s()·,-]/g, '')
 // 번호 뒤가 '번길'이면 건물번호가 아니다 — '…로145번길'을 '…로'+'145'로 잘못 읽어 건물번호 옮기기를 건너뛰었다(실기 10-31 FB92C·4072F3)
 const key = s => { const m = String(s || '').match(/([가-힣A-Za-z0-9.]+(?:로|길))\s*(\d+(?:-\d+)?)(?!\d|-\d|번길|길)/); return m ? m[1] + m[2] : '' }
+// 더현대가 11-13부터 목록·주문서의 받는 분(장*훈)·건물번호·상세(*******)를 가린다 — 가린 글자는 아무 글자로 보고, 주소는 가린 앞 도로명만 대조
+const mEq = (s, w) => { s = norm(s); w = norm(w); return s === w || (s.includes('*') && s.length === w.length && [...s].every((c, i) => c === '*' || c === w[i])) }
+const stOf = s => (String(s || '').split('*')[0].match(/([가-힣A-Za-z0-9.]+(?:로|길))\s*$/) || [])[1] || ''
+const masked = s => /\*{3,}/.test(String(s || ''))
 const fail = (note, x) => ({ ok: false, note, ...(x || {}) })
 const name = String(args.name || '').trim(), addr0 = String(args.address || '').trim(), det0 = String(args.address_detail || '').trim()
 // 주소에 건물번호가 없고 상세가 번호로 시작하면('…도척로' + '404-6, 101동…') 번호를 주소로 옮긴다(실기 10-29 356764)
@@ -18,6 +22,8 @@ const addr = n0 ? `${addr0} ${n0[1]}` : addr0, det = n0 ? (det0.slice(n0[0].leng
 const cand = (await tabs.list()).filter(t => OF.test(t.url || '') && (!args.tab || t.id === args.tab))
 if (cand.length !== 1) return fail(cand.length ? 'order form ambiguous' : 'no order tab')
 const tab = cand[0].id
+const wSt = (addr.match(/([가-힣A-Za-z0-9.]+(?:로|길))\s*\d/) || [])[1] || ''
+const adOk = t => key(t) === key(addr) || (masked(t) && !!wSt && stOf(t) === wSt)
 await tabs.switch(tab)
 let tr = await tree()
 // 폼 되읽기 — 넣은 칸이 그대로인지(번호로)
@@ -46,10 +52,10 @@ for (let i = 0; i < 12; i++) {
 if (linesOf(tr).some(l => /textbox .*name=receiver/.test(l))) return fail('배송지 저장 뒤 폼이 안 닫힘' + (notes.length ? `(안내: ${notes.join(' / ')})` : ''), { order_tab: tab })
 // 목록에서 그 항목 '선택' — 줄 모양 '배송지명 / 받는 분 …[우편번호] 주소'. 저장 직후 목록이 다시 그려지는 중에 읽으면
 // 엉뚱한 줄을 누른다(실기 10-29: 고객 대신 사무실 줄이 선택됨) — 고른 뒤 주문서를 되읽어 다르면 목록을 다시 열어 고른다
-const zip = String(args.postal_code || '').replace(/\D/g, '')
+const zip = String(args.postal_code || args.zip_hint || '').replace(/\D/g, '')
 const secOf = ot => (ot.split('배송지 정보')[1] || '').split('배송정보 변경')[0].trim()
 // 이름에 띄어쓰기가 있으면 첫 낱말만 비교해 늘 '다름'이었다(실기 11-02 489982) — 앞부분 일치로 본다
-const same = sec => norm(sec).startsWith(norm(name)) && (zip ? sec.includes(`(${zip})`) : key(sec) === key(addr))
+const same = sec => (norm(sec).startsWith(norm(name)) || mEq(sec.split(/ 기본| 0\d\d-/)[0], name)) && (zip ? sec.includes(`(${zip})`) : adOk(sec.replace(/^.*?\(\d{5}\)\s*/, '')))
 let sec = ''
 for (let k = 0; k < 3; k++) {
   if (k) {
@@ -71,7 +77,7 @@ for (let k = 0; k < 3; k++) {
       if (hit >= 0) return
       const who = (b.split(' / ')[1] || '').split(/ 기본| 수정/)[0]
       const tail = b.replace(/ 배송요청사항:.*$/, '')
-      if (norm(who) === norm(name) && (zip ? tail.includes(`[${zip}]`) : key(tail) === key(addr)) && (!det || norm(tail).includes(norm(det)) || norm(tail).includes(norm(det.replace(/\s*\([^)]*\)\s*$/, ''))))) hit = i
+      if (mEq(who, name) && (zip ? tail.includes(`[${zip}]`) : adOk(tail.replace(/^.*?\]\s*/, ''))) && (!det || masked(tail) || norm(tail).includes(norm(det)) || norm(tail).includes(norm(det.replace(/\s*\([^)]*\)\s*$/, ''))))) hit = i
     })
   }
   if (hit < 0) return fail(`저장 뒤 목록에 없음(줄 ${blocks.length}/${picks.length})`, { order_tab: tab })
@@ -82,4 +88,5 @@ for (let k = 0; k < 3; k++) {
   if (same(sec)) break
   notes.push(`선택 ${k + 1}회째 주문서 다름`)
 }
-return { ok: true, name: same(sec) ? name : sec.split(/ |기본/)[0], address: sec.replace(/^.*?\(\d{5}\)\s*/, ''), zip: (sec.match(/\((\d{5})\)/) || [])[1] || null, order_tab: tab, note: notes.join(' / ') || null }
+const sh = sec.replace(/^.*?\(\d{5}\)\s*/, '')
+return { ok: true, name: same(sec) ? name : sec.split(/ |기본/)[0], address: same(sec) && masked(sh) ? addr : sh, zip: (sec.match(/\((\d{5})\)/) || [])[1] || null, order_tab: tab, note: notes.join(' / ') || null }

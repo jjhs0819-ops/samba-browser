@@ -5051,7 +5051,9 @@ class BuyerAgent(AgentBase):
             )
             if isinstance(applied.get(src), int)
         }
-        self._confirm_shipping(shipping, {**args, **field_ids})
+        # 더현대: 목록·주문서가 건물번호·상세를 가려(11-13~) 우편번호로 찾는다 — 주문에 우편번호가 없으면 입력 스크립트가 고른 것
+        zip_hint = {'zip_hint': str(applied['zip'])} if applied.get('zip') else {}
+        self._confirm_shipping(shipping, {**args, **field_ids, **zip_hint})
         if released:
             self._reapply_points(account, released)
         # 결제 직전 주문서 대조용 열쇠(도로명+번호) — 전체 주소는 남기지 않는다
@@ -5122,6 +5124,7 @@ class BuyerAgent(AgentBase):
                     'zip_id',
                     'road_id',
                     'detail_id',
+                    'zip_hint',
                 )
             },
             goal='배송지 폼을 저장·적용해 주문서에 반영하고, 주문서에서 되읽은 이름·주소를 ok:true 와 함께 돌려준다.',
