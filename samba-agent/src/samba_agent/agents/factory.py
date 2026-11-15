@@ -65,10 +65,16 @@ def build_agents(
         by_source[src.id] = only
     for n, ag in agents.items():
         src = reg.source_of(n)
-        if isinstance(ag, BuyerAgent) and src is not None and src.cross_with:
-            sib = by_source.get(src.cross_with)
-            if isinstance(sib, BuyerAgent) and sib is not ag:
-                ag.sibling = sib
+        if isinstance(ag, BuyerAgent) and src is not None and src.cross_partners:
+            # 짝이 여럿이면(GS샵 → 더현대·롯데온) 목록 순서대로 잇는다. sibling 은 첫 짝(예전 한 곳 교차 경로 그대로)
+            sibs = [
+                sib
+                for p in src.cross_partners
+                if isinstance(sib := by_source.get(p), BuyerAgent) and sib is not ag
+            ]
+            if sibs:
+                ag.sibling = sibs[0]
+                ag.siblings = sibs
     return agents
 
 

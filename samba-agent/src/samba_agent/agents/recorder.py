@@ -50,6 +50,18 @@ def _source_site(source: str) -> str:
     return src.id if src is not None else source
 
 
+def bought_order_url(a: Assignment, sourcing_no: str) -> str | None:
+    """실제로 산 소싱처의 주문상세 주소(sources.yaml order_detail_url 틀) — 교차 구매가 아니어도 항상 만든다.
+
+    삼바웨이브 타마켓주문링크(ext_order_number)로 간다(사장님 수동 방식: GS샵 ordDtl.gs · 롯데온 orderDetail?odNo=).
+    틀이 없는 소싱처는 None(보내지 않는다).
+    """
+    from samba_agent.sources import default_sources
+
+    src = default_sources().by_id(str(a.handoff.get('buy_source') or a.order.source or ''))
+    return src.order_detail_link(sourcing_no) if src is not None else None
+
+
 def _order_type_value(raw: object) -> str | None:
     """구매 에이전트가 판정한 배송 종류만 삼바웨이브에 보낸다(direct/kkadaegi/gift). 그 밖의 값·빈 값은 보내지 않는다."""
     value = str(raw or '').strip()
@@ -81,10 +93,13 @@ def wave_notes(a: Assignment, values: dict[str, object]) -> str:
             billed_note = f' · 청구할인 {float(billed):,.0f}원'
         except (TypeError, ValueError):
             billed_note = ''
-    return (
+    line = (
         f'계정 {values.get("account") or "미확인"} · 수단 {card} · '
         f'실결제 {_won(paid)}{billed_note} · 원가 {_won(values.get("real_price"))}'
     )
+    # 여러 곳 교차 구매로 주문 소싱처와 다른 곳에서 샀다 — '실제 구매처: 더현대닷컴 (GS샵 대비 −N원)'
+    cross = str(a.handoff.get('cross_note') or '').strip()
+    return f'{line} · {cross}' if cross else line
 
 
 def _arrival_memo(a: Assignment, values: dict[str, object]) -> str | None:
@@ -433,6 +448,8 @@ class RecorderAgent(AgentBase):
                 order_type=_order_type_value(a.expected.get('order_type')),
                 # 재구매(작업 옵션 rebuy_of) — 취소한 소싱주문번호를 새 번호로 덮어쓴다
                 replace=bool(str(a.options.get('rebuy_of') or '').strip()),
+                # 실제 구매처 주문상세 주소 → 타마켓주문링크(source_site 는 바꾸지 않는다 — 설계서 §13)
+                bought_order_url=bought_order_url(a, sourcing_no),
             )
             self.step('recorder: 기입 확인')
             # 되읽기도 행 id 로 — 행 id 가 없는 옛 접수는 소싱주문번호로 방금 적은 행을 고른다

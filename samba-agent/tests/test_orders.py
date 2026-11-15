@@ -121,6 +121,9 @@ def test_결과에_개인정보가_있어도_OrderRef_에는_없다():
         'sale_price',
         'revenue',
         'flags',
+        # 수집상품 품번·브랜드(교차 견적 단서, 2026-11-16) — 개인정보 아님
+        'style_code',
+        'brand',
     }
     assert '홍길동' not in str(ref)
 
