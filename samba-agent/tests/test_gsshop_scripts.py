@@ -97,7 +97,7 @@ def _order_state(total: str = '최종 결제금액 | 상품금액 153,300원 | �
         'full_lines': [f'[{PAY_ID}] button "결제하기"'],
         'full_text': '주문서 작성/결제 블랙(BLK)/100 1개 결제하기',
         'map': {
-            '#right_total_ord_amt': {'text': total},
+            '.purchase-price': {'text': total},
             '#btn_order_sheet_payment': {'lines': [f'[{PAY_ID}] button "결제하기"']},
             '#rcvrNm0': {'lines': ['[300] textbox "받는분" value="홍길동"']},
         },

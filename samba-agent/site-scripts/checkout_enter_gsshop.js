@@ -7,7 +7,7 @@
 const OF = /gsshop\.com\/ord\/ordsht\//
 const num = s => parseInt(String(s || '').replace(/[^\d]/g, ''), 10) || 0
 const tree = async s => String((await page.get(s ? { selector: s } : {})).tree || '')
-const linesOf = tr => tr.split('PAGE TEXT')[0].split('\n').filter(l => /^\[\d+\]/.test(l))
+const linesOf = tr => tr.split('PAGE TEXT')[0].replace(/\n(?!\[\d+\])/g, ' ').split('\n').filter(l => /^\[\d+\]/.test(l))
 const textOf = tr => (tr.split('PAGE TEXT:')[1] || '').replace(/\s+/g, ' ').trim()
 const idOf = l => parseInt(String(l).slice(1))
 const valOf = l => ((l || '').match(/value="([^"]*)"/) || [])[1] || ''
@@ -74,9 +74,9 @@ if (gs) {
 }
 await sleep(800)
 // 동의 — 전체동의 → 1·2 확인, 3(결제서비스)은 보일 때만
-await radio('orderAgreeAll')
-for (const id of ['orderAgree1', 'orderAgree2']) { if (!(await radio(id))) return fail(`동의 ${id} 안 켜짐`) }
-if (linesOf(await tree('#orderAgree3, label[for="orderAgree3"]')).length && !(await radio('orderAgree3'))) return fail('동의 orderAgree3 안 켜짐')
+// 전체동의만 화면에 보이고 세부(1·2·3)는 숨겨져 전체동의를 따라간다(실측) — 보이는 것만 켜졌는지 본다
+if (!(await radio('orderAgreeAll'))) return fail('전체 동의 안 켜짐')
+for (const id of ['orderAgree1', 'orderAgree2', 'orderAgree3']) { if (linesOf(await tree(`#${id}`)).length && !(await radio(id))) return fail(`동의 ${id} 안 켜짐`) }
 
 // 누르기 직전 재판독 — 옵션·상품번호·받는분·최종결제금액
 const t1 = textOf(await tree())
@@ -85,7 +85,7 @@ const pno = String(e.product_no || '').trim()
 const pids = [...new Set((String(await page.find('prdid=')).match(/prdid=\d+/g) || []).map(s => s.slice(6)))]
 if (pno && pids.length && !pids.includes(pno)) return fail('order form mismatch', { why: `product ${pids.join(',')} != ${pno}` })
 if (!valOf(linesOf(await tree('#rcvrNm0'))[0]).trim()) return fail('받는분 비었음')
-const total = finalAmt(textOf(await tree('#right_total_ord_amt')))
+const total = finalAmt(textOf(await tree('.purchase-price')))
 R.total = total
 if (!(total > 0)) return fail(`total ${total}`)
 if (amount > 0 && total > amount) return fail(`total ${total} > expected ${amount}`)

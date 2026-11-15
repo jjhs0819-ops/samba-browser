@@ -5,7 +5,7 @@ const OF = /gsshop\.com\/ord\/ordsht\//
 const num = s => parseInt(String(s || '').replace(/[^\d]/g, ''), 10) || 0
 const tabId = r => (String(r).match(/tab (\S+)/) || [])[1] || null
 const tree = async s => String((await page.get(s ? { selector: s } : {})).tree || '')
-const linesOf = tr => tr.split('PAGE TEXT')[0].split('\n').filter(l => /^\[\d+\]/.test(l))
+const linesOf = tr => tr.split('PAGE TEXT')[0].replace(/\n(?!\[\d+\])/g, ' ').split('\n').filter(l => /^\[\d+\]/.test(l))
 const textOf = tr => (tr.split('PAGE TEXT:')[1] || '').replace(/\s+/g, ' ').trim()
 const idOf = l => parseInt(String(l).slice(1))
 const labOf = l => ((l || '').match(/^\[\d+\] \S+ "([^"]*)"/) || [])[1] || ''
@@ -58,7 +58,7 @@ if (!linesOf(await tree('#ordButtn')).length) {
   return { ...base, options: [], note: 'buy button not found' }
 }
 
-// 옵션 드롭다운(DIV#prditmidSel, 오른쪽 복제본 #prditmidSelR 은 안 쓴다). 늦게 그려지면 6초까지 다시 본다
+// 옵션 드롭다운 #prditmidSel(id 중복→항목 중복 제거, 복제본 #prditmidSelR 안 씀). 늦으면 6초 재시도
 let cur = null
 for (let i = 0; i < 12 && !cur; i++) { cur = linesOf(await tree('#prditmidSel a.current'))[0]; if (!cur) await sleep(500) }
 let options = [], selected = null
@@ -70,11 +70,11 @@ if (!cur) {
   let items = []
   for (let k = 0; k < 2 && !items.length; k++) {
     if (k) await page.clickNative(idOf(cur)); else await page.click(idOf(cur))
-    for (let i = 0; i < 8 && !items.length; i++) { await sleep(400); items = linesOf(await tree('#prditmidSel li a')).map(l => ({ id: idOf(l), t: labOf(l).trim() })).filter(o => o.t) }
+    for (let i = 0; i < 8 && !items.length; i++) { await sleep(400); items = linesOf(await tree('#prditmidSel li a')).map(l => ({ id: idOf(l), t: labOf(l).trim() })).filter(o => o.t).filter((o, i, a) => a.findIndex(x => x.t === o.t) === i) }
   }
   if (!items.length) return { ...base, options: [], note: 'no options(옵션 목록 안 열림)' }
   options = items.map(o => o.t)
-  // 품절 판정은 글자의 '품절'로 한다(data-value 세 번째 값 Y=품절 은 추정이고 스냅샷으로 못 읽는다)
+  // 품절 = 글자의 '품절'(data-value 는 스냅샷으로 못 읽음)
   const hits = items.filter(o => bare(o.t) === sq(want))
   if (hits.length !== 1) return { ...base, options, note: hits.length ? `option ambiguous: ${want}` : `option not matched: ${want}` }
   const hit = hits[0]
@@ -106,11 +106,12 @@ const R = { ...base, options, selected, order_tab: tid, product_tab: null }
 if (selected !== '단일' && !sq(t1).includes(bare(selected))) return { ...R, error: 'order_form_mismatch', note: `주문서 불일치: option ${selected} 없음` }
 const pids = [...new Set((String(await page.find('prdid=')).match(/prdid=\d+/g) || []).map(s => s.slice(6)))]
 if (pids.length && !pids.includes(pno)) return { ...R, error: 'order_form_mismatch', note: `주문서 불일치: 상품번호 ${pids.join(',')}` }
-const seg = selected !== '단일' ? (t1.split(selected)[1] || '') : t1
-const qm = seg.slice(0, 80).match(/(\d+)\s*개/) || t1.match(/수량\s*:?\s*(\d+)/)
-const itQty = qm ? num(qm[1]) : null
+// 수량 = 상품 줄 textbox name=qty<단품번호> value. 줄이 2개 이상이면 불일치
+const qms = [...(await tree()).matchAll(/name=qty\d+ value="(\d+)"/g)]
+if (qms.length > 1) return { ...R, error: 'order_form_mismatch', note: `주문서 불일치: 상품 줄 ${qms.length}개` }
+const itQty = qms.length ? num(qms[0][1]) : null
 if (itQty !== null && itQty !== qty) return { ...R, error: 'order_form_mismatch', note: `주문서 불일치: qty ${itQty} != ${qty}` }
-const cost = finalAmt(textOf(await tree('#right_total_ord_amt'))) || null
+const cost = finalAmt(textOf(await tree('.purchase-price'))) || null
 const base_cost = num(textOf(await tree('#total_ord_amt_span'))) || null
 const methods = []
 if (/GS\s*Pay/i.test(t1)) methods.push('GS Pay 간편결제')

@@ -2,7 +2,7 @@
 // 20자를 넘으면 잘라 넣지 않고 ok:false(사람에게). args: memo, tab, profile · 반환 {ok,memo,order_tab,note}
 const OF = /gsshop\.com\/ord\/ordsht\//
 const tree = async s => String((await page.get(s ? { selector: s } : {})).tree || '')
-const linesOf = tr => tr.split('PAGE TEXT')[0].split('\n').filter(l => /^\[\d+\]/.test(l))
+const linesOf = tr => tr.split('PAGE TEXT')[0].replace(/\n(?!\[\d+\])/g, ' ').split('\n').filter(l => /^\[\d+\]/.test(l))
 const valOf = l => ((l || '').match(/value="([^"]*)"/) || [])[1] || ''
 const memo = String(args.memo || '').trim()
 const fail = (note, x) => ({ ok: false, memo: null, note, ...(x || {}) })

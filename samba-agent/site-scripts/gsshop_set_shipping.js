@@ -6,7 +6,7 @@
 // args: name, address, address_detail, postal_code, profile, tab
 const OF = /gsshop\.com\/ord\/ordsht\//
 const tree = async s => String((await page.get(s ? { selector: s } : {})).tree || '')
-const linesOf = tr => tr.split('PAGE TEXT')[0].split('\n').filter(l => /^\[\d+\]/.test(l))
+const linesOf = tr => tr.split('PAGE TEXT')[0].replace(/\n(?!\[\d+\])/g, ' ').split('\n').filter(l => /^\[\d+\]/.test(l))
 const textOf = tr => (tr.split('PAGE TEXT:')[1] || '').replace(/\s+/g, ' ').trim()
 const idOf = l => parseInt(String(l).slice(1))
 const valOf = l => ((l || '').match(/value="([^"]*)"/) || [])[1] || ''
@@ -81,21 +81,24 @@ await page.click(idOf(pick[0]))
 let dBox = null, reg = null
 for (let i = 0; i < 12 && !reg; i++) {
   await sleep(500); const ls = linesOf(await tree())
-  dBox = ls.find(l => /\] textbox "나머지주소/.test(l)); reg = ls.find(l => /"배송지로 등록"/.test(l))
+  dBox = ls.find(l => /\] textbox ("나머지주소|.*name=addrd)/.test(l)); reg = ls.find(l => /"배송지로 등록"/.test(l))
 }
 if (!dBox || !reg) return done('나머지주소 칸/배송지로 등록 버튼 없음')
 // 상세 끝 참고항목 '(…동, …)'은 고른 도로명에 이미 붙는다 — 겹치지 않게 뗀다
 const ref = det.match(/\s*\(([^)]*)\)\s*$/), detIn = ref && pick[0].includes(ref[1].split(',')[0].trim()) ? det.slice(0, ref.index).trim() : det
 await page.type(idOf(dBox), detIn, false); await sleep(200)
-await page.click(idOf(reg))
+// 누르는 순간 팝업이 닫혀 클릭 응답이 '응답 없음' 오류로 올 수 있다 — 닫힘 여부로 판정
+try { await page.click(idOf(reg)) } catch (e) {}
 for (let i = 0; i < 15; i++) { await sleep(400); if (!(await tabs.list()).some(t => t.id === pop.id)) break }
 if ((await tabs.list()).some(t => t.id === pop.id)) { const t = textOf(await tree()).slice(0, 60); return done('배송지로 등록 뒤 팝업이 안 닫힘: ' + t) }
 await tabs.switch(tab); await sleep(600)
+// 팝업이 닫힌 직후 주문서가 잠깐 응답 없음(배송지 재계산) — 살아날 때까지 기다린다
+for (let i = 0; i < 12; i++) { try { await page.get({ selector: '#rcvrNm0' }); break } catch (e) { await sleep(1000) } }
 
-// 3) 주문서 되읽기(#zipCode1_0·#baseAddr0·#dtlAddr0 은 읽기 전용 표시칸. hidden #sAddr10 은 스냅샷에 안 잡힌다)
+// 3) 주문서 되읽기 — 등록 뒤 주소는 #roadNmbaseAddr0('서울 동대문구 답십리로 27')·#roadNmdtlAddr0 에 보인다(실측)
 nameL = await one('#rcvrNm0')
 if (norm(valOf(nameL)) !== norm(name)) { await page.type(idOf(nameL), name, false); await sleep(200); nameL = await one('#rcvrNm0') }
-const zipL = await one('#zipCode1_0'), roadL = await one('#baseAddr0'), detL = await one('#dtlAddr0')
+const zipL = await one('#zipCode1_0'), roadL = (await one('#roadNmbaseAddr0')) || (await one('#baseAddr0')), detL = (await one('#roadNmdtlAddr0')) || (await one('#dtlAddr0'))
 const road = valOf(roadL), dt = valOf(detL), zipGot = valOf(zipL).replace(/\D/g, '')
 if (key(road) !== wk) return fail('주소가 주문서에 안 들어감: ' + (road ? 'key ' + key(road) : '빈칸'), R)
 if (zip && zipGot && zipGot !== zip) return fail(`우편번호 다름 ${zipGot}`, R)

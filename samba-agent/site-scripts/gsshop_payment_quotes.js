@@ -5,7 +5,7 @@
 const OF = /gsshop\.com\/ord\/ordsht\//
 const num = s => parseInt(String(s || '').replace(/[^\d]/g, ''), 10) || 0
 const tree = async s => String((await page.get(s ? { selector: s } : {})).tree || '')
-const linesOf = tr => tr.split('PAGE TEXT')[0].split('\n').filter(l => /^\[\d+\]/.test(l))
+const linesOf = tr => tr.split('PAGE TEXT')[0].replace(/\n(?!\[\d+\])/g, ' ').split('\n').filter(l => /^\[\d+\]/.test(l))
 const textOf = tr => (tr.split('PAGE TEXT:')[1] || '').replace(/\s+/g, ' ').trim()
 const idOf = l => parseInt(String(l).slice(1))
 const sq = s => String(s || '').replace(/\s+/g, '')
@@ -18,7 +18,7 @@ if (cand.length !== 1) return out(cand.length ? `order form ambiguous: ${cand.le
 const tab = cand[0].id
 await tabs.switch(tab)
 if (!(await page.waitFor('결제하기', 8000))) return out('order form not loaded', { order_tab: tab })
-const total = async () => { await sleep(1200); let v = 0; for (let i = 0; i < 4 && !v; i++) { v = finalAmt(textOf(await tree('#right_total_ord_amt'))); if (!v) await sleep(500) } return v }
+const total = async () => { await sleep(1200); let v = 0; for (let i = 0; i < 4 && !v; i++) { v = finalAmt(textOf(await tree('.purchase-price'))); if (!v) await sleep(500) } return v }
 const radio = async id => {
   const ls = linesOf(await tree(`#${id}, label[for="${id}"]`))
   const inp = ls.find(l => /\] radio /.test(l)), lab = ls.find(l => /\] label /.test(l))
