@@ -66,10 +66,10 @@ def test_바로접속_OFF_는_사람에게() -> None:
     assert 'baro_off' in ENTRY_ERRORS
 
 
-def test_GS샵_행은_스크립트_대기_상태로_두_수단을_허용한다() -> None:
+def test_GS샵_행은_개시_상태로_두_수단을_허용한다() -> None:
     row = default_sources().by_id('GSShop')
     assert row is not None
-    assert row.status == 'scripts_pending'
+    assert row.status == 'active'
     assert row.pay_providers == ['site', 'naver']
     assert row.naverpay_cards == ['넥슨 현대카드']
     assert row.buy_accounts == ['buy-1'] and row.compare_accounts is False

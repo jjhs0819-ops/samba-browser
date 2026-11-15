@@ -111,9 +111,8 @@ sources:
     home: https://www.gsshop.com/
     login_host: gsshop.com
     product_id: '[?&]prdid=(\d+)'
-    # 2026-11-16 자동결제 1단계 스크립트 작성(라이브 검증 전) — 운영 반영돼도 돌지 않게 scripts_pending 유지.
-    # 라이브 DRY_RUN 검증 뒤 사람이 active 로 바꾼다(설계서 docs/superpowers/specs/2026-11-15-gsshop-auto-purchase-design.md)
-    status: scripts_pending
+    # 2026-11-16 자동결제 1단계 — 실결제 3건(GS Pay) 검증 후 active
+    status: active  # 2026-11-16 실결제 3건 검증 후 개시(사용자 승인)
     payment_quotes: true   # gsshop_payment_quotes — GS Pay 간편결제(즉시할인 최대 카드)·네이버페이 두 줄
     shipping_confirm: true   # gsshop_set_shipping(주문서 칸 입력) → 전화 → gsshop_confirm_shipping(되읽기)
     compare_accounts: false

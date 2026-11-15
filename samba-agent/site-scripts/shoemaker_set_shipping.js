@@ -67,7 +67,9 @@ if (!name || !addr) throw new Error('name/address required')
 // 상세가 주소를 다시 담아 오기도 한다('인천광역시 서구 원창동' + '인천광역시 서구 원창동 488 로지스허브 …')
 const full = detail.startsWith(addr) ? detail : (addr + ' ' + detail).trim()
 // 검색어 = 첫 번지 숫자(12, 12-3)까지, 나머지는 상세주소
-const cut = full.match(/^(.*?\s\d+(?:-\d+)?)(?:\s|$)(.*)$/)
+// 번호 뒤 쉼표도 끊는다('…선유로9나길' + '8, 103동' → '…선유로9나길 8'). 도로명으로 끝나고 번호가 없으면 첫 결과(다른 건물)를 고르지 않는다(GS 11-16)
+const cut = full.match(/^(.*?\s\d+(?:-\d+)?)(?:[,\s]+|$)(.*)$/)
+if (!cut && /(로|길)$/.test(addr.replace(/\([^)]*\)/g, '').trim())) return { ok: false, note: '주소에 건물번호 없음' }
 const query = cut ? cut[1] : addr
 const rest = cut ? cut[2].trim() : detail
 

@@ -9,9 +9,12 @@ const R = { ok: false, order_tab: null, amount: null, gift: false, entries: 0, m
 if (!nz(args.name) || !nz(args.address)) return { ...R, note: 'name·address 필요' }
 const base = nz(args.name).replace(/\*/g, '').trim()
 // 도로명은 띄어쓴 주소에서 마지막 낱말만 — 공백을 먼저 빼면 '부산 …구 …로' 전체가 잡혀 SSG 의 '부산광역시 …' 항목과 안 맞는다(실기 2026-09-30)
-const rm = nz(args.address).match(/([가-힣A-Za-z0-9.]+(?:로|길))\s*(\d+(?:-\d+)?)/)
+// 도로명은 길 번호까지 통째로('선유로9나길 8') — 번호 뒤가 '(번|한글)길'이면 건물번호가 아니다(GS 11-16 '선유로 9' 오인).
+// 주소에 건물번호가 없고 상세가 번호로 시작하면 번호를 주소로 옮겨 본다(ssg_set_shipping 이 그렇게 저장한다)
+const A0 = nz(args.address), D0 = nz(args.address_detail), ld = /(로|길)$/.test(nz(A0.replace(/\([^)]*\)/g, ' '))) && D0.match(/^(\d+(-\d+)?)([,\s]+|$)/)
+const rm = (ld ? A0 + ' ' + ld[1] : A0).replace(/(로|길)\s+(\d+(?:번|[가-힣])?길)/g, '$1$2').match(/([가-힣A-Za-z0-9.]+(?:로|길))\s*(\d+(?:-\d+)?)(?!\d|-\d|(?:번|[가-힣])?길)/)
 const road = rm ? rm[1] + rm[2] : ''
-const det = sq(args.address_detail).slice(0, 6)
+const det = sq(ld ? D0.slice(ld[0].length) : D0).slice(0, 6)
 const mine = b => { const x = sq(b); return (!road || x.includes(road)) && (!det || x.includes(det)) && b.includes(base) }
 const tree = async o => { for (let i = 0; i < 4; i++) { try { const g = await page.get(o || {}); if (g && g.tree) return g.tree } catch (e) {} await sleep(400) } return '' }
 const idL = l => parseInt(l.slice(1))

@@ -4,13 +4,17 @@ const norm = s => String(s || '').replace(/\s+/g, '').replace(/[()·,.\-]/g, '')
 const isOrderUrl = u => /^https:\/\/(abcmart|grandstage)\.a-rt\.com\/order(?:[?#]|$)/.test(u || '')
 const profile = String(args.profile || '').trim().toLowerCase().split('@')[0]
 const wantName = String(args.name || '').trim()
-const wantAddr = String(args.address || '').trim()
-const wantDet = String(args.address_detail || '').trim()
+let wantAddr = String(args.address || '').trim()
+let wantDet = String(args.address_detail || '').trim()
+// 주소에 건물번호가 없고 상세가 번호로 시작하면 번호를 주소로 옮겨 대조한다(abc_set_shipping 과 같게) — 안 옮기면
+// '…선유로9나길' 이 같은 길의 다른 건물 항목('…선유로9나길 3')과도 맞는다
+const lead = wantDet.match(/^(\d+(?:-\d+)?)(?!\d)[,\s]*(.*)$/)
+if (lead && /(로|길)[,\s]*$/.test(wantAddr)) { wantAddr = wantAddr.replace(/[,\s]+$/, '') + ' ' + lead[1]; wantDet = lead[2].trim() }
 const fail = note => ({ ok: false, name: null, address: null, address_detail: null, note })
 if (!wantName || !wantAddr) return fail('name·address 인자 없음')
 const oTab = String(args.tab || args.order_tab || '')
 if (!profile && !oTab) return fail('no profile/tab — 주문서 탭을 고를 수 없음')
-const addrHas = (h, w) => { const t = String(w || '').trim().split(/\s+/).filter(Boolean).map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')); return !!t.length && new RegExp(t.join('\\s*') + '(?![-\\d])').test(String(h || '')) }
+const addrHas = (h, w) => { const t = String(w || '').trim().split(/\s+/).filter(Boolean).map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')); return !!t.length && new RegExp(t.join('\\s*') + '(?![-\\d]|(?:번|[가-힣])?길)').test(String(h || '')) }
 
 const hit = []
 for (const t of ((await tabs.list()) || []).filter(t => isOrderUrl(t.url) && (!oTab || t.id === oTab))) {

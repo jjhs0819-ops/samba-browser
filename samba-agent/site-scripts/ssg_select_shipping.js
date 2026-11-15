@@ -13,8 +13,11 @@ const tap = async id => { await Promise.race([page.click(id).catch(() => {}), sl
 const get = async o => { for (let i = 0; i < 4; i++) { try { const g = await page.get(o || {}); if (g && g.tree) return g.tree } catch (e) {} await sleep(400) } return '' }
 // 주소 비교: 시·도 머리·괄호·공백 제거. 도로명+건물번호(사무실길58)를 열쇠로
 const na = s => String(s || '').replace(/\([^)]*\)/g, '').replace(/\s+/g, '').toLowerCase()
-const addr = nz(args.address).replace(/\([^)]*\)/g, ' ')
-const rm = addr.match(/[가-힣0-9]+(로|길)\s*\d+(-\d+)?/)
+// 도로명은 길 번호까지 통째로('선유로9나길 8') — 번호 뒤가 '(번|한글)길'이면 건물번호가 아니다(GS 11-16 '선유로 9' 오인).
+// 주소에 건물번호가 없고 상세가 번호로 시작하면 그 번호를 붙여 대조한다
+const addr0 = nz(nz(args.address).replace(/\([^)]*\)/g, ' ')), ld = /(로|길)$/.test(addr0) && nz(args.address_detail).match(/^(\d+(?:-\d+)?)(?=[,\s]|$)/)
+const addr = ld ? addr0 + ' ' + ld[1] : addr0
+const rm = addr.match(/[가-힣0-9]+(로|길)\s*\d+(-\d+)?(?!\d|-\d|(번|[가-힣])?길)/)
 const road = na(rm ? rm[0] : addr.replace(/^\S+\s+\S+\s+/, '')).slice(0, 30)
 const hos = s => (String(s || '').match(/(\d+)\s*호/g) || []).map(x => x.replace(/\D/g, ''))
 const wantHo = hos(args.address_detail).pop()

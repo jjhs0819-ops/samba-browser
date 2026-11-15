@@ -14,7 +14,12 @@ from urllib.parse import urlparse, urlsplit
 
 from samba_agent import local_aliases
 from samba_agent.agents.base import AgentBase, AgentFailure, run_agent, split_page_dialogs
-from samba_agent.agents.buyer import DIRECT_CARD_METHODS, POINTS_ONLY_METHOD, product_no_of
+from samba_agent.agents.buyer import (
+    DIRECT_CARD_METHODS,
+    POINTS_ONLY_METHOD,
+    product_no_of,
+    ship_key_shown,
+)
 from samba_agent.agents.contracts import AgentResult, Assignment
 from samba_agent.export.desktop import toast
 from samba_agent.failures import FailReason
@@ -1396,7 +1401,7 @@ class PayerAgent(AgentBase):
             roads = re.findall(r'[가-힣A-Za-z0-9.]+(?:로|길)\d+(?:-\d+)?', flat)
             # 더현대는 주문서 건물번호를 가린다('매영로310번길*******', 11-13~) — 가린 바로 앞 도로명이 같으면 통과
             street = re.sub(r'\d+(?:-\d+)?$', '', ship_key)
-            if roads and ship_key not in flat and not (street and f'{street}*' in flat):
+            if roads and not ship_key_shown(ship_key, flat) and not (street and f'{street}*' in flat):
                 raise AgentFailure(
                     'needs_human',
                     '주문서의 받는 분 주소가 주문 주소와 다르다 — 결제하지 않음(배송지 다시 확인)',

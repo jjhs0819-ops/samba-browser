@@ -33,7 +33,9 @@ if (!(await btn('우편번호 찾기'))) return fail('우편번호 찾기 없음
 const q = (await E()).find(x => x.role === 'textbox' && x.t === '주소를 입력해주세요')
 if (!q) return fail('주소 검색 칸 없음')
 // 검색어: 괄호·상세 뺀 도로명 주소
-const qtext = addr.replace(/\(.*?\)/g, '').replace(/,.*$/, '').trim()
+// 주소에 건물번호가 없고 상세가 번호로 시작하면('…선유로9나길' + '8, 103동') 번호를 붙여 찾는다 — 길 이름만 찾으면 다른 건물이 잡힌다(GS 11-16)
+const q0 = addr.replace(/\(.*?\)/g, '').replace(/,.*$/, '').trim(), ld = /(로|길)$/.test(q0) && detail.match(/^\d+(-\d+)?(?=[,\s]|$)/)
+const qtext = ld ? q0 + ' ' + ld[0] : q0
 await page.type(q.id, qtext, false)
 if (!(await btn('검색'))) return fail('검색 버튼 없음')
 await sleep(1000)

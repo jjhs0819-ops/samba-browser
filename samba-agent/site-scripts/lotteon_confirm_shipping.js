@@ -4,7 +4,11 @@ function pe(t){const o=[];for(const l of t.split('\n')){const m=l.match(/^\[(\d+
 const G=async(q,sel)=>page.get(q?{query:q}:(sel?{selector:sel,interactive:true}:{}));
 const els=async(q,sel)=>pe((await G(q,sel)).tree);
 const text=async sel=>((await G(null,sel)).tree.split('PAGE TEXT:')[1]||'').replace(/\s+/g,' ');
-const A=args||{};const name0=String(A.name||'').trim();const name=name0.replace(/\*/g,'O');const addr=String(A.address||'').trim();
+const A=args||{};const name0=String(A.name||'').trim();const name=name0.replace(/\*/g,'O');const addr=String(A.address||'').trim();const det=String(A.address_detail||'').trim();
+// 도로명+건물번호 대조식 — 도로명은 길 번호까지 통째로('선유로9나길 8'), 번호·길 이름이 더 이어지면 다른 곳이다(GS 11-16 '선유로 9' 오인).
+// 주소에 건물번호가 없고 상세가 번호로 시작하면 그 번호를 쓴다. 화면 글자는 띄어쓰기를 둔 채로 대조한다
+const RD=(()=>{const f=(det&&/^\d/.test(det)&&/(로|길)\s*$/.test(addr)?addr+' '+det:addr).replace(/(로|길)\s+(\d+(?:번|[가-힣])?길)/g,'$1$2');const m=f.match(/([가-힣A-Za-z0-9.]+(?:로|길))\s*(\d+(?:-\d+)?)(?!\d|-\d|(?:번|[가-힣])?길)/);return m?new RegExp(m[1].replace(/\./g,'\\.')+'\\s*'+m[2]+'(?![-\\d]|(?:번|[가-힣])?길)'):null;})();
+const hasRd=t=>RD.test(String(t).replace(/(로|길)\s+(\d+(?:번|[가-힣])?길)/g,'$1$2'));
 const R={ok:false,name:null,address:null,note:null};
 const dlg=await els(null,'[role=dialog]');
 // 저장 버튼이 [role=dialog] 밖(시트 아래)에 그려지기도 한다(실기 2026-09-30) — 창 안에 없으면 전체에서 찾는다
@@ -23,8 +27,7 @@ if(saved){
   let labs=fl();
   // 목록이 늦게 갱신되면 새 항목이 아직 없다 — 한 번 더 읽는다. 그래도 없으면 도로명+번호로 찾는다(주문서 이름 검사가 뒤에서 다시 거른다)
   if(!labs.length){await sleep(2500);L=await els(null,'[role=dialog]');labs=fl();}
-  const rd=addr.match(/([가-힣A-Za-z0-9.]+(?:로|길))\s*(\d+(?:-\d+)?)/);
-  if(!labs.length&&rd)labs=L.filter(e=>e.role!=='radio'&&e.text&&e.text.replace(/\s+/g,'').includes(rd[1]+rd[2]));
+  if(!labs.length&&RD)labs=L.filter(e=>e.role!=='radio'&&e.text&&hasRd(e.text));
   if(!labs.length){const vt=await text();const er=(vt.match(/[^ ]{0,12}\s?[^ ]{0,12}\s?(?:입력해|선택해|확인해|동의해)\s?주세요/)||[''])[0];return{...R,note:'저장 뒤 목록에 없음'+(er?' — '+er:'')+' 첫 라벨 형태: '+((L.find(e=>e.role==='label')||{}).text||'').replace(/[가-힣]/g,'가').replace(/\d/g,'0').slice(0,60)+' / 첫 라디오: '+((L.find(e=>e.role==='radio')||{}).text||'').replace(/[가-힣]/g,'가').replace(/\d/g,'0').slice(0,60)+' / 새 등록 입력칸 '+(await els(null,'[role=dialog]')).filter(e=>e.role==='textbox').length+'개'};}
   const lid=labs[labs.length-1].id;const rid=Math.max(...L.filter(e=>e.role==='radio'&&e.id<lid).map(e=>e.id),0);
   if(rid){await page.click(rid);await sleep(800);const rv=(await els(null,'[role=dialog]')).find(e=>e.id===rid);if(!rv||rv.value!=='on'){await page.click(lid);await sleep(800);}}
@@ -51,7 +54,6 @@ if(saved){
 const tx=await text();
 // 선물 주문서가 아닌 일반(직배) 주문서: 배송지 창이 열린 채면 화면 글자에 주소록(방금 저장한 항목 포함)이 섞여, 실제 배송지는
 // 기본 주소인데도 통과한다(실기 2026-09-30: 쿠팡 직배 주문이 사무실로 갔다). 창이 닫힌 주문서에서 이름과 도로명+번호를 함께 본다
-const rd2=addr.match(/([가-힣A-Za-z0-9.]+(?:로|길))\s*(\d+(?:-\d+)?)/);
 if(!/받는 분 주소로 보내기/.test(tx)){
   const left=await els(null,'[role=dialog]');
   if(left.length){
@@ -60,13 +62,13 @@ if(!/받는 분 주소로 보내기/.test(tx)){
     const vt=await text('[role=dialog]');const er=(vt.match(/[^ ]{0,12}\s?[^ ]{0,12}\s?(?:입력해|선택해|확인해|동의해)\s?주세요/)||[''])[0];
     return{...R,note:'배송지 창이 닫히지 않음 — 버튼['+bt+'] 입력칸 '+left.filter(e=>e.role==='textbox').length+'개 라디오 '+left.filter(e=>e.role==='radio').length+'개'+(er?' 안내 '+er:'')+(R.done_button?' 누른 버튼 '+R.done_button:'')+(saved?'':' (저장 창 아님)')};
   }
-  if(tx.includes(name)&&rd2&&!tx.replace(/\s+/g,'').includes(rd2[1]+rd2[2]))return{...R,note:'주문서에 받는 분 주소 없음(이름만 있음) — 배송지가 바뀌지 않았다'};
-}else if(rd2&&!(await els(null,'[role=dialog]')).length){
+  if(tx.includes(name)&&RD&&!hasRd(tx))return{...R,note:'주문서에 받는 분 주소 없음(이름만 있음) — 배송지가 바뀌지 않았다'};
+}else if(RD&&!(await els(null,'[role=dialog]')).length){
   // 선물 주문서도 고른 배송지가 보이면 도로명+번호가 우리 주소여야 한다 — 다른 도로명만 보이면 검색이 엉뚱한 곳을 고른 것(실기 2026-10-02 나주→경주)
   // 푸터(롯데쇼핑 회사 주소 테헤란로 507 등)는 주문 주소가 아니다 — 푸터 앞 본문만 본다(실기 2026-10-06 하네스 수리를 옮김)
   const cut=tx.search(/회사소개|롯데쇼핑 주식회사/);const body=cut>0?tx.slice(0,cut):tx;
   const flat=body.replace(/\s+/g,'');const roads=flat.match(/[가-힣A-Za-z0-9.]+(?:로|길)\d+(?:-\d+)?/g)||[];
-  if(roads.length&&!flat.includes(rd2[1]+rd2[2]))return{...R,note:'선물 주문서의 받는 분 주소가 주문 주소와 다르다('+roads[0].replace(/\d/g,'0')+') — 배송지 다시 확인'};
+  if(roads.length&&!hasRd(body))return{...R,note:'선물 주문서의 받는 분 주소가 주문 주소와 다르다('+roads[0].replace(/\d/g,'0')+') — 배송지 다시 확인'};
 }
 if(!tx.includes(name))return{...R,note:'주문서에 받는 분 이름 없음'+(saved?'(저장 창 거침)':'(저장 창 없음)')+(tx.includes(name.slice(0,2))?'(앞 두 글자는 있음)':'')+(/받는 분 주소로 보내기/.test(tx)?'(선물 주문서)':'')+' 창'+dlg.length+' 저장버튼 '+(await els('저장')).filter(e=>e.role==='button').map(e=>e.text).slice(0,3).join('/')+' 배송지칸 '+(/새 ?배송지|배송지 ?(선택|변경)/.exec(tx)||[''])[0]};
 let cb=(await els('빠른 선물')).find(e=>e.role==='checkbox');
