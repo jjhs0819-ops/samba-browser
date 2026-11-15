@@ -33,8 +33,14 @@ const st = fr.find(l => /link "배송지 선택"/.test(l))
 if (!st) return fail('배송지 선택 탭 없음', { order_tab: tab })
 try { await page.click(parseInt(st.slice(1))) } catch (e) {}
 await sleep(900)
-// 도로명(…로·…길)과 숫자 토큰, 호수
-const road = (addr.match(/\S+(로|길)\b/g) || []).map(sq)
+// 도로명+건물번호(길 번호까지 통째로 — '선유로9나길 8')와 숫자 토큰, 호수. 주소에 번호가 없고 상세가 번호로 시작하면 그 번호를 쓴다
+// (예전 /\S+(로|길)\b/ 는 한글 뒤 \b 가 안 맞아 도로명을 거의 못 봤다)
+const lead = /(로|길)$/.test(addr) && det.match(/^(\d+(?:-\d+)?)(?=[,\s]|$)/)
+const km = (lead ? addr + ' ' + lead[1] : addr).replace(/(로|길)\s+(\d+(?:번|[가-힣])?길)/g, '$1$2').match(/([가-힣A-Za-z0-9.]+(?:로|길))\s*(\d+(?:-\d+)?)(?!\d|-\d|(?:번|[가-힣])?길)/)
+const roadRe = km ? new RegExp(km[1].replace(/\./g, '\\.') + '\\s*' + km[2] + '(?![-\\d]|(?:번|[가-힣])?길)') : null
+// 건물번호를 못 읽은 도로명 주소는 길 이름이라도 통째로 들어 있어야 한다('선유로9나길' ≠ '선유로 9')
+const rn = km ? '' : (addr.replace(/\([^)]*\)/g, ' ').trim().match(/([가-힣A-Za-z0-9.]+(?:로|길))$/) || [])[1] || ''
+const hasRoad = t => roadRe ? roadRe.test(String(t).replace(/(로|길)\s+(\d+(?:번|[가-힣])?길)/g, '$1$2')) : sq(t).includes(rn)
 // 괄호 속 법정동·건물명은 주문서에 안 나온다 — 숫자 대조에서 뺀다(실기 11-04 55EB6E '문래동6가')
 const nums = addr.replace(/^\d{5}\s*/, '').replace(/\([^)]*\)/g, ' ').match(/\d+(-\d+)?/g) || []
 const ho = (det.match(/(\d+)\s*호/) || [])[1]
@@ -43,7 +49,7 @@ const hits = entries.filter(l => {
   const t = (l.match(/link "([^"]*)"/) || [])[1] || ''
   const head = t.split(/\s+/)[0]
   const s = sq(t)
-  return head === name && road.every(r => s.includes(r)) && nums.every(n => s.includes(n)) && (!ho || s.includes(ho + '호'))
+  return head === name && hasRoad(t) && nums.every(n => s.includes(n)) && (!ho || s.includes(ho + '호'))
 })
 if (hits.length !== 1) { await closeModal(); return fail(hits.length ? `목록에 같은 배송지 ${hits.length}개` : '목록에 없음', { order_tab: tab }) }
 // 항목을 누르면 창(iframe)이 바로 넘어가 클릭 호출이 시간 초과로 던진다 — 던져도 클릭은 된 것이다(실기 2026-09-30)
@@ -58,5 +64,5 @@ const t = await text()
 const m = t.match(/배송지 정보 (\S+?)배송지 변경 (\d{5}) (.+?) (?:0\d{1,2}-?\d{3,4}-?\d{4}|배송메모)/)
 if (!m) return fail('주문서 배송지 되읽기 실패', { order_tab: tab })
 const back = { name: m[1], zip: m[2], address: m[3] }
-const same = back.name === name && road.every(r => sq(back.address).includes(r)) && nums.every(n => sq(back.address).includes(n))
+const same = back.name === name && hasRoad(back.address) && nums.every(n => sq(back.address).includes(n))
 return { ok: same, ...back, order_tab: tab, note: same ? null : '주문서 배송지가 고른 항목과 다름' }
