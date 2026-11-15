@@ -75,6 +75,9 @@ class Source(BaseModel):
     # 이 소싱처는 이 결제 제공자로만 결제한다(예: ABC마트·그랜드스테이지 = naver 네이버페이, 사용자 2026-09-24).
     # 전역 허용 수단(SAMBA_ALLOWED_PAY_PROVIDERS)보다 우선한다
     pay_provider: str | None = None
+    # 결제 제공자를 여럿 허용하고 견적 최저로 고르는 소싱처(GS샵 = [site, naver]: GS Pay 간편결제·네이버페이, 사용자 2026-11-15).
+    # 비어 있지 않으면 pay_provider·전역 허용 수단보다 우선한다
+    pay_providers: list[str] = []
     # 이 소싱처의 주문은 항상 이 배송 종류로 본다(예: ABC마트는 전부 까대기 = 사무실 배송).
     # None 이면 주문(삼바웨이브 action_tag)이 정한 종류를 따른다
     order_type: Literal['direct', 'kkadaegi', 'gift'] | None = None

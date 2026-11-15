@@ -592,7 +592,8 @@ NOT_MALL_ERROR = 'not_shinsegaemall'
 BLOCKED_ERROR = 'blocked'
 # 진입 경로(다나와 이동 링크) 오류 — 링크 없음·도착 주소에 제휴(ReferCode) 없음·다른 상품 도착. 스크립트 잘못이 아니라
 # 규칙상 사지 말아야 하는 상태다(H몰 직접 진입 금지, 사용자 2026-09-27) — AI 수리 없이 사람에게 넘긴다
-ENTRY_ERRORS = frozenset({'no_entry', 'no_affiliate', 'wrong_product'})
+# GS샵 바로접속 OFF(baro_off) — 바로ON 혜택(5%)이 빠진 채 사면 안 된다. 스냅샷이 1회 전환을 시도하고도 OFF 면 사람에게(2026-11-16)
+ENTRY_ERRORS = frozenset({'no_entry', 'no_affiliate', 'wrong_product', 'baro_off'})
 # 봇 차단 실패 사유 머리 — 교차 비교 짝이 있으면 그쪽만 견적해 사는 대체 경로로 간다(SSG → H몰)
 BLOCKED_REASON = '사이트 봇 차단'
 _MALL_URL_RE = re.compile(r'shinsegaemall\.ssg\.com|[?&]siteNo=6004(?!\d)')
@@ -694,9 +695,9 @@ def route_cost(snap: dict[str, object]) -> float:
 
 def product_no_of(url: str | None) -> str:
     """상품 주소의 상품번호(무신사 /products/123, 29CM /products/123, a-rt prdtNo=, 슈마커 ProductCode=,
-    SSG itemId=, 패션플러스 /goods/detail/123, H몰 slitmCd=). 없으면 ''."""
+    SSG itemId=, 패션플러스 /goods/detail/123, H몰 slitmCd=, GS샵 prdid=). 없으면 ''."""
     m = re.search(
-        r'(?:/products/|[?&]prdtNo=|[?&]ProductCode=|/catalog/|[?&]itemId=|/goods/detail/|[?&]slitmCd=)(\d+)',
+        r'(?:/products/|[?&]prdtNo=|[?&]ProductCode=|/catalog/|[?&]itemId=|/goods/detail/|[?&]slitmCd=|[?&]prdid=)(\d+)',
         url or '',
     )
     return m.group(1) if m else ''
@@ -1404,7 +1405,7 @@ def pay_card_quote_problem(out: dict[str, object]) -> str | None:
 # 주문서·결제 탭(과 그 팝업)만 닫는다. 다른 레인 탭(lane 표시)은 건드리지 않는다. SSG 주문서는 pay.ssg.com/order/ordPage.ssg, 패션플러스는 /order/<번호>,
 # H몰은 hmall.com/mo/oda/order
 _CLOSE_ORDER_TABS_JS = (
-    "for (const t of await tabs.list()) { if (!t.lane && /order\\/order-form|order\\/checkout|order\\/orderform|pay\\.ssg\\.com\\/order|fashionplus\\.co\\.kr\\/order\\/\\d+|hmall\\.com\\/mo\\/oda\\/order/.test(t.url || '')) "
+    "for (const t of await tabs.list()) { if (!t.lane && /order\\/order-form|order\\/checkout|order\\/orderform|pay\\.ssg\\.com\\/order|fashionplus\\.co\\.kr\\/order\\/\\d+|hmall\\.com\\/mo\\/oda\\/order|gsshop\\.com\\/ord\\/ordsht\\//.test(t.url || '')) "
     '{ try { await tabs.close(t.id) } catch (e) {} } } return "ok"'
 )
 # 레인 보기에서는 제 레인이 연 탭만 보인다 — 전부 닫으면 그 레인 탭만 닫힌다
@@ -3091,8 +3092,10 @@ class BuyerAgent(AgentBase):
 
         계정이 결제수단을 하나로 정해 뒀으면(ACCOUNT_PAY_ONLY) 그것과 겹치는 것만 — buyer02 는 무신사머니만.
         """
-        fixed = source_of(self.spec.name).pay_provider
-        allowed = {fixed} if fixed else self.allowed_pay_providers
+        src = source_of(self.spec.name)
+        fixed = src.pay_provider
+        # 여러 수단을 견적해 최저로 고르는 소싱처(GS샵 = GS Pay site + 네이버페이 naver, 2026-11-15)는 pay_providers 목록
+        allowed = set(src.pay_providers) if src.pay_providers else ({fixed} if fixed else self.allowed_pay_providers)
         only = ACCOUNT_PAY_ONLY.get((account or '').split('@')[0].lower())
         if only:
             allowed = set(only) if allowed is None else (set(allowed) & set(only))

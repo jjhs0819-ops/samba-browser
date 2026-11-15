@@ -118,9 +118,18 @@ def payco_card_names(card: str) -> tuple[str, ...]:
             return names
     return ('현대',)
 
-PAY_SUCCESS_MARKERS = ('결제 완료', '결제완료', '주문완료', '주문 완료', '주문이 완료', 'approved')
-# 주문 완료 페이지 주소(무신사 /order/result/…, 롯데온 /order/complete/… 등) — 키패드 없이 끝난 결제를 알아보는 데 쓴다
-ORDER_DONE_URL_RE = re.compile(r'/order/(?:result|complete)/\d|orderComplete|order_complete|/order/done', re.IGNORECASE)
+# GS샵 완료 화면 '주문과 결제가 정상적으로 완료되었습니다.'(제목 '주문완료 - GS SHOP', 2026-11-16 실측)
+PAY_SUCCESS_MARKERS = ('결제 완료', '결제완료', '주문완료', '주문 완료', '주문이 완료', '결제가 정상적으로 완료', 'approved')
+# 주문 완료 페이지 주소(무신사 /order/result/…, 롯데온 /order/complete/…, GS샵 /ord/ordsht/ordFsh.gs?ordNo= 등) — 키패드 없이 끝난 결제를 알아보는 데 쓴다
+ORDER_DONE_URL_RE = re.compile(
+    r'/order/(?:result|complete)/\d|orderComplete|order_complete|/order/done|/ord/ordsht/ordFsh\.gs', re.IGNORECASE
+)
+# 결제 실패 확정 화면(GS샵 /ord/ordsht/ordCfmError.gs — '주문/결제가 실패하였습니다.' 사유: 즉시할인 시간 종료 등, 2026-11-16 실측).
+# 돈은 나가지 않았다 — 사유를 남기고 사람에게(재시도는 주문서를 새로 열어야 한다)
+PAY_FAILED_URL_RE = re.compile(r'/ord/ordsht/ordCfmError\.gs', re.IGNORECASE)
+PAY_FAILED_MARKERS = ('주문/결제가 실패하였습니다',)
+# 주문 완료 화면 탭 주소(성공 화면 읽기·결제 전부터 떠 있던 완료 화면 거르기)
+DONE_TAB_URL_RE = re.compile(r'order/(?:result|confirmed)|ord/ordsht/ordFsh\.gs')
 # _press_keypad 가 키패드 없이 결제 완료 화면을 본 경우 돌려주는 값(앱 응답처럼 'ok' 로 시작한다)
 NO_KEYPAD_PAID = 'ok: paid without keypad (order complete page)'
 # 키패드가 없을 때 주문 완료 화면을 몇 번, 얼마 간격으로 더 볼지
@@ -131,7 +140,7 @@ NO_KEYPAD_DONE_WAIT_MS = 3000
 # 화면에 주문 완료 문구와 주문번호가 함께 있어야 이미 결제된 것으로 본다
 # 29CM 완료 주소는 /order/confirmed/<상세번호>?order_serial=ORD… 다(실기 2026-09-25 무신사머니 결제 근거)
 _PAID_URL_RE = re.compile(
-    r'order/result|order/complete|order-complete|orderComplete|order_complete|order/confirmed'
+    r'order/result|order/complete|order-complete|orderComplete|order_complete|order/confirmed|ord/ordsht/ordFsh\.gs'
 )
 _PAID_TEXT = ('주문이 완료', '주문완료', '주문 완료')
 
@@ -239,6 +248,15 @@ def looks_already_paid(list_tabs_output: str, page: str, host: str | None = None
     if any(_PAID_URL_RE.search(u) for u in urls):
         return True
     return any(t in page for t in _PAID_TEXT) and '주문번호' in page
+
+
+def pay_failed_reason(page: str, list_tabs_output: str = '') -> str | None:
+    """사이트가 결제 실패를 확정한 화면(GS샵 ordCfmError.gs)이면 사유 글자(없으면 '사유 미상'), 아니면 None."""
+    if not (PAY_FAILED_URL_RE.search(page or '') or PAY_FAILED_URL_RE.search(list_tabs_output or '')
+            or any(m in (page or '') for m in PAY_FAILED_MARKERS)):
+        return None
+    m = re.search(r'사유\s*:?\s*([^\n]{1,80})', page or '')
+    return m.group(1).strip() if m else '사유 미상'
 
 
 # 'refused: <reason>' 응답은 공통 껍데기(agents/base.tool)가 사유로 옮긴다(리뷰 지적 — I5).
@@ -867,6 +885,8 @@ RESULT_URL_ORDER_NO_RE = re.compile(
     r'order/(?:result|complete)/([A-Za-z0-9-]{6,32})'
     r'|order/confirmed/[^\s"]*?[?&]order_serial=([A-Za-z0-9-]{6,32})'
     r'|order/complete\?[^\s"]*?\borderNo=([A-Za-z0-9-]{6,32})'
+    # GS샵 완료 주소 /ord/ordsht/ordFsh.gs?ordNo=<10자리>&accmExpctAmt=… (2026-11-16 실측)
+    r'|ord/ordsht/ordFsh\.gs\?[^\s"]*?\bordNo=(\d{6,32})'
 )
 
 
@@ -1395,7 +1415,7 @@ class PayerAgent(AgentBase):
         return {
             str(t.get('url'))
             for t in raw
-            if isinstance(t, dict) and re.search(r'order/(?:result|confirmed)', str(t.get('url') or ''))
+            if isinstance(t, dict) and DONE_TAB_URL_RE.search(str(t.get('url') or ''))
         }
 
     def _tab_ids(self) -> set[str]:
@@ -1405,6 +1425,13 @@ class PayerAgent(AgentBase):
         except Exception:  # noqa: BLE001 — 탭 목록을 못 읽어도 결제 판단은 예전처럼 간다
             return set()
         return {str(t.get('id')) for t in raw if isinstance(t, dict) and t.get('id')} if isinstance(raw, list) else set()
+
+    def _tabs_text(self) -> str:
+        """list_tabs 응답 그대로(결제 실패 화면 주소 확인용). 못 읽으면 빈 글자."""
+        try:
+            return str(self.tool('list_tabs'))
+        except AgentFailure:
+            return ''
 
     def _select_pay_card(self, a: Assignment) -> None:
         """결제 규칙이 고른 무신사페이 카드·즉시할인 타일을 결제 직전에 다시 맞춘다(사용자 2026-10-12).
@@ -1898,6 +1925,13 @@ class PayerAgent(AgentBase):
             if recent_no:
                 page = f'결제완료 주문번호 {recent_no}'
         if not any(m in page for m in PAY_SUCCESS_MARKERS):
+            failed = pay_failed_reason(page, self._tabs_text())
+            if failed is not None:
+                raise AgentFailure(
+                    'needs_human',
+                    mask_text(f'결제 실패 확정(사이트 결제실패 화면, 돈 안 나감): {failed}'),
+                    FailReason.PAY_INTERRUPTED,
+                )
             raise AgentFailure(
                 'needs_human',
                 '결제됐는지 화면에서 확인되지 않는다 — 사람이 봐야 한다(재결제 금지)',
@@ -2091,7 +2125,7 @@ class PayerAgent(AgentBase):
                     # 결제 전부터 떠 있던 완료 화면 — 앞 주문 것이다(실기 2026-10-13 다이나핏에 니트 팬츠 주문번호 기입).
                     # 주문서 탭이 결제 뒤 완료 화면으로 바뀌는 것은 주소(주문번호)가 새것이라 걸리지 않는다
                     continue
-                if not re.search(r'order/(?:result|confirmed)', url):
+                if not DONE_TAB_URL_RE.search(url):
                     continue
                 if want_domain and want_domain not in _host_of(url):
                     continue
