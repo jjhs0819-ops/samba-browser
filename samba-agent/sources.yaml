@@ -87,6 +87,8 @@ sources:
     # 원가 = 실제 결제 승인액(사용자 2026-10-16): 카드 청구할인 계수(롯데 ×0.98 등)를 곱하지 않고, 사용 L.POINT 도 더하지 않는다
     paid_is_cost: true
     buy_accounts: [buy-1]   # 키마스터 lotteon.com 계정 라벨(무신사와 같은 라벨 규칙) — 배포 전 금고에 등록
+    # 주문상세 = 삼바 타마켓주문링크 틀(사장님 수동 교차구매 기록 실례 2026-11-13, 설계서 §13)
+    order_detail_url: 'https://www.lotteon.com/p/order/claim/orderDetail?odNo={}'
   # 그랜드스테이지는 ABC마트와 같은 a-rt.com 흐름이다 — 스크립트(key)를 그대로 공유한다
   - id: GrandStage
     key: abc
@@ -122,6 +124,14 @@ sources:
     paid_is_cost: true   # 원가 = 최종 결제금액(쿠폰·바로ON·카드즉시할인 반영)
     strict_option: true   # 옵션 공백 제외 정확일치만
     reuse_saved_shipping: false   # 매번 '새로운주소'로 입력(최근사용주소 = 과거 고객이라 쓰지 않는다)
+    # 주문상세 = 삼바 타마켓주문링크(ext_order_number) 틀 — 실화면 확인(정찰 기록 §15)
+    order_detail_url: 'https://www.gsshop.com/ord/dlvcursta/popup/ordDtl.gs?ordNo={}&ecOrdTypCd=S'
+    # 3곳 교차 견적(사용자 2026-11-15): 같은 품번을 더현대·롯데온(롯데백화점)에서도 견적해 가장 싼 곳에서 산다(단방향 —
+    # 더현대·롯데온 주문은 GS샵을 보지 않는다). 개시 순서(2026-11-16): compare_only 1주(근거에 3곳 가격만) → buy
+    cross_with: [TheHyundai, LOTTEON]
+    cross_mode: compare_only
+    cross_min_gap_won: 500   # GS샵 대비 500원 이상 그리고
+    cross_min_gap_pct: 1.0   # 1% 이상 싸야 다른 곳에서 산다(동률·근소 차는 GS샵)
   - id: SSG
     key: ssg
     label: SSG닷컴
@@ -255,6 +265,8 @@ sources:
     paid_is_cost: true   # 원가 = 실제 결제액(즉시할인 반영). 일반 현대카드 청구할인 2.7% 계수를 곱하지 않는다
     keypad_query: cardNo0   # hdpay 간편 결제의 '카드 비밀번호 앞 2자리' 칸(이름표 없음)
     keypad_submit: 결제 하기   # 비밀번호를 넣은 뒤 결제창 '결제 하기'를 눌러야 결제된다
+    # 주문상세 = 삼바 타마켓주문링크 틀 — 취소 스크립트 실화면 기록(tests/fixtures/order_cancel/thehyundai_delivered.txt)의 주소
+    order_detail_url: 'https://hi.thehyundai.com/mypage/order/detail?ordNo={}'
     status: active
   - id: REXMONDE
     key: rexmonde

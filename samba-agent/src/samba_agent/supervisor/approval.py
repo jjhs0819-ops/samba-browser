@@ -63,15 +63,35 @@ def approval_request(stage: str, state: RunState) -> ApprovalRequest:
         f'원가: {cost_text} · 마진: {payload.get("margin_pct", "미정")}%',
         f'모드: {"dry-run(외부 변경 없음)" if state.get("dry_run", True) else "실제 반영"}',
     ]
+    cross = str(payload.get('cross_note') or '').strip()
+    if cross:
+        lines.insert(1 if order.flags else 0, f'🔀 {cross}')
     if buyer is not None:
         lines.append(f'구매 에이전트 근거: {buyer.reason}')
     return ApprovalRequest(
         stage=stage,  # type: ignore[arg-type]
         order_no=order.order_no,
-        source=str(order.source or ''),
+        source=_approval_source(str(order.source or ''), payload.get('buy_source')),
         summary='\n'.join(lines),
         evidence=tuple(state.get('evidence', [])),
     )
+
+
+def _approval_source(order_source: str, buy_source: object) -> str:
+    """승인 요청의 소싱처 — 교차 구매로 다른 곳에서 사면 'GSShop>TheHyundai' 처럼 둘을 잇는다.
+
+    자동 승인(SAMBA_AUTO_APPROVE)이 주문 소싱처(GSShop)만 보고 교차 구매까지 승인하지 않게 한다(설계서 §10) —
+    교차 구매를 자동 승인하려면 목록에 'GSShop>TheHyundai' 를 따로 적는다.
+    """
+    bought = str(buy_source or '').strip()
+    if not bought or not order_source:
+        return order_source
+    from samba_agent.sources import default_sources
+
+    srcs = default_sources()
+    if srcs.normalize(bought) == srcs.normalize(order_source):
+        return order_source
+    return f'{srcs.normalize(order_source)}>{srcs.normalize(bought)}'
 
 
 def resume_command(approved: bool, by: str) -> Command:

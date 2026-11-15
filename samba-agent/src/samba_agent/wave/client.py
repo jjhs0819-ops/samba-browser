@@ -179,6 +179,9 @@ class WaveOrder(BaseModel):
     # 소싱처가 비어 있어 상품명 끝 숫자로 소싱처·상품번호를 추정했는가(infer_source)
     source_inferred: bool = False
     inferred_product_id: str | None = None
+    # 연결된 수집상품의 품번·브랜드 — 상세 응답에만 실린다(교차 견적의 같은 상품 찾기 단서)
+    style_code: str | None = None
+    brand: str | None = None
 
     @model_validator(mode='after')
     def _infer_source(self) -> Self:
@@ -229,6 +232,8 @@ class WaveOrder(BaseModel):
             sale_price=float(self.sale_price or 0),
             revenue=float(self.revenue or 0),
             flags=self.flags,
+            style_code=(self.style_code or '').strip() or None,
+            brand=(self.brand or '').strip() or None,
         )
 
 
@@ -444,12 +449,16 @@ class WaveClient:
         notes: str | None = None,
         order_type: OrderType | None = None,
         replace: bool = False,
+        bought_order_url: str | None = None,
     ) -> WaveOrder:
         """소싱주문번호·매입금액을 삼바웨이브 행에 기입한다. 다른 번호가 이미 있으면 409(DUPLICATE).
 
         ``order_no`` 는 주문 키(행 id 또는 상품주문번호) — 행이 여럿인 상품주문번호는 422 로 막힌다.
 
         replace=True 는 소싱처 주문을 취소하고 다시 산 경우(사용자 지시) — 다른 번호가 있어도 덮어쓴다.
+
+        bought_order_url 은 실제로 산 소싱처의 주문상세 주소 — 삼바웨이브가 타마켓주문링크(ext_order_number)에 넣는다
+        (비었거나 이미 주소일 때만, 롯데홈 'ord_no:…' 같은 마켓 주문번호는 보존). 삼바웨이브가 모르면 무시된다.
 
         order_type 은 하네스가 판정한 배송 종류(직배/까대기) — 삼바웨이브가 action_tag 로 기록한다(결과값).
         삼바웨이브가 아직 이 필드를 모르면 무시된다.
@@ -467,6 +476,8 @@ class WaveClient:
             payload['notes'] = notes
         if replace:
             payload['replace'] = True
+        if bought_order_url and bought_order_url.startswith(('http://', 'https://')):
+            payload['bought_order_url'] = bought_order_url
         body = self._request('PUT', f'/orders/{order_no}/sourcing', json=payload)
         order = body.get('order') if isinstance(body, dict) else None
         if not isinstance(order, dict):

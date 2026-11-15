@@ -1432,5 +1432,29 @@
       "road_id",
       "detail_id"
     ]
+  },
+  {
+    "name": "lotteon_find_product",
+    "host": "lotteon.com",
+    "description": "교차 견적용 — 품번(query·keys)으로 롯데온 판매처 롯데백화점(cpCode=le) 검색, 상품명 품번 토큰 정확일치·브랜드 일치 상품만 최종가 싼 순서로. 결제·장바구니 없음",
+    "params": [
+      "query",
+      "keys",
+      "brand",
+      "option",
+      "profile"
+    ]
+  },
+  {
+    "name": "thehyundai_find_product",
+    "host": "thehyundai.com",
+    "description": "교차 견적용 — 품번(query·keys)으로 더현대Hi 검색, 상품명 품번 토큰 정확일치·브랜드 일치 상품만 표시가 싼 순서로(스토어픽 표시는 뒤). 결제·장바구니 없음",
+    "params": [
+      "query",
+      "keys",
+      "brand",
+      "option",
+      "profile"
+    ]
   }
 ]

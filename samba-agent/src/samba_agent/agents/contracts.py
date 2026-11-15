@@ -43,6 +43,10 @@ class OrderRef(BaseModel):
     # 삼바웨이브 플래그(action_tag 토큰, 소문자) — 가격X·재고X·직원A 등. 오류일 수 있어 제외하지 않고
     # 결제 승인 요약에 표시해 사람이 검토한다
     flags: tuple[str, ...] = ()
+    # 연결된 수집상품의 품번·브랜드(삼바웨이브 주문 상세가 실어 줄 때만) — 여러 곳 교차 견적에서 같은 상품을 찾는 단서.
+    # 품번이 없으면 교차 비교를 하지 않는다(GS샵 → 더현대·롯데온, 사용자 2026-11-15)
+    style_code: str | None = None
+    brand: str | None = None
 
     @property
     def wave_key(self) -> str:

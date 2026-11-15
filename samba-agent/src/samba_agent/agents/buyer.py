@@ -24,6 +24,7 @@ from samba_agent.agents.base import (
     split_page_dialogs,
 )
 from samba_agent.agents.contracts import AgentResult, Assignment, OrderRef
+from samba_agent.agents.cross import alnum_key, cross_beats, cross_option_ok, style_base
 from samba_agent.agents.registry import AgentSpec
 from samba_agent.failures import FailReason
 from samba_agent.ops.masking import mask_text
@@ -1959,6 +1960,8 @@ class BuyerAgent(AgentBase):
     allowed_pay_providers: set[str] | None = None
     # 같은 상품을 같이 비교할 다른 소싱처의 구매 에이전트(무신사 ↔ 29CM). factory 가 잇는다
     sibling: 'BuyerAgent | None' = None
+    # 여러 곳 교차(GS샵 → 더현대·롯데온)의 짝 목록(소싱처 표 cross_with 순서). sibling 은 그 첫 번째다
+    siblings: 'list[BuyerAgent] | None' = None
     # 계정 비교를 레인으로 동시에 돌린다(앱이 레인을 알 때만 main 이 켠다)
     parallel_accounts: bool = False
     # (계정, 시각) — 같은 사이트에서 마지막으로 로그인한 계정
@@ -3789,6 +3792,8 @@ class BuyerAgent(AgentBase):
         다른 사이트가 더 싸면 그 사이트 에이전트가 그 계정으로 산 결과를 돌려준다. 같거나 비싸면 None(이 사이트로 산다).
         snap 이 None 이면 이 사이트 견적을 못 낸 것이다(SSG 봇 차단) — 다른 사이트에서 살 수 있으면 그쪽으로 산다.
         """
+        if source_of(self.spec.name).multi_cross:
+            return self._cross_compare_multi(a, account, snap)
         sib = self.sibling
         if (
             sib is None
@@ -3907,6 +3912,221 @@ class BuyerAgent(AgentBase):
         except AgentFailure:
             pass
         return self._buy_sibling(sib, a3)
+
+    # ---- 여러 곳 교차 견적·구매(GS샵 → 더현대·롯데온, 사용자 2026-11-15·16) ----------------------------------
+
+    def _cross_compare_multi(
+        self, a: Assignment, account: str | None, snap: dict[str, object] | None
+    ) -> AgentResult | None:
+        """짝 소싱처 여러 곳에서 같은 품번 상품을 견적해 원가 오름차순으로 세우고, 문턱을 넘게 싼 곳에서 산다.
+
+        - 같은 상품 = 수집상품 품번(판매처 꼬리 뗀 것) 정확일치 + 브랜드(찾기 스크립트) + 교차 옵션 대조(색 묶음·사이즈).
+          품번이 없으면 교차하지 않는다. 애매한 사이트는 뺀다.
+        - 문턱: 이 사이트 대비 cross_min_gap_won 원 이상 그리고 cross_min_gap_pct % 이상 싸야 넘어간다(동률은 이 사이트).
+        - cross_mode=compare_only 면 견적·근거만 남기고 이 사이트로 산다(None).
+        - 1순위 사이트가 배송지·주문서에서 실패하면 다음 순위, 다 실패하면 이 사이트로 돌아온다.
+        - 이 사이트로 살 때는 남은 견적을 싼 순서로 _cross_alts 에 두어, 이 사이트가 실패하면 차례로 대체 구매한다.
+        """
+        src = source_of(self.spec.name)
+        here = src.id
+        sibs = list(self.siblings or ([self.sibling] if self.sibling is not None else []))
+        if not sibs or a.options.get('no_cross'):
+            return None
+        if snap is not None and (snap.get('already_ordered') or snap.get('existing_order_no')):
+            return None  # 이 사이트에서 이미 산 흔적 — 다른 곳에서 또 사면 중복 구매다
+        base = style_base(a.order.style_code)
+        if not base:
+            self.note(
+                '교차 견적',
+                mask_text(
+                    f'품번 없음(수집상품 품번 {a.order.style_code or "없음"}) — 교차 안 함, {here} 로 진행'
+                ),
+            )
+            return None
+        own = float('inf')
+        own_txt = '견적 없음'
+        if snap is not None:
+            if src.payment_quotes and _as_float(snap.get('cost')) > 0 and not snap.get('_quoted'):
+                self._apply_payment_quotes(a, str(account), snap)
+                snap['_quoted'] = True
+            bad = own_snapshot_problem(snap)
+            if bad:
+                own_txt = mask_text(f'견적 불가({bad[:50]})')
+            else:
+                own = _as_float(snap.get('cost'))
+                own_txt = f'{own:,.0f}원'
+        names = ', '.join(source_of(x.spec.name).id for x in sibs)
+        self.step(f'{self.spec.name}: 교차 견적({names}) 품번 {base}')
+        quotes: list[tuple[BuyerAgent, Assignment, float]] = []
+        parts = [f'{here} {own_txt}']
+        for sib in sibs:
+            sib_id = source_of(sib.spec.name).id
+            got = self._cross_quote_site(a, sib, base)
+            if isinstance(got, str):
+                parts.append(f'{sib_id} 제외({got})')
+                continue
+            quotes.append(got)
+            parts.append(f'{sib_id} {got[2]:,.0f}원')
+        ranked = sorted(quotes, key=lambda q: q[2])  # 안정 정렬 — 같은 값이면 짝 목록 순서
+        winners = [
+            q
+            for q in ranked
+            if cross_beats(own, q[2], src.cross_min_gap_won, src.cross_min_gap_pct)
+        ]
+        if winners:
+            w = winners[0]
+            gap = '' if own == float('inf') else f' (−{own - w[2]:,.0f}원)'
+            verdict = f'{source_of(w[0].spec.name).id} 최저{gap}'
+        else:
+            verdict = (
+                f'{here} 유지(문턱 {src.cross_min_gap_won:,}원·{src.cross_min_gap_pct:g}% 미달)'
+                if own != float('inf')
+                else f'{here} 견적 없음·짝 견적 없음'
+            )
+        summary = ' · '.join(parts) + f' → {verdict}'
+        self.note('교차 견적', mask_text(summary))
+        self._log_cross(a, summary)
+        if src.cross_mode == 'compare_only':
+            self.note('교차 견적', f'비교만(cross_mode=compare_only) — {here} 로 산다')
+            return None
+        if not winners:
+            self._cross_alts = ranked
+            return None
+        last: AgentResult | None = None
+        for sib, a3, cost in winners:
+            sib_id = source_of(sib.spec.name).id
+            self.note('교차 견적', f'{sib_id} {a3.order.account} {cost:,.0f}원으로 산다')
+            last = self._buy_cross(sib, a3, own, cost)
+            if last.status == 'ok' or last.fail_reason is FailReason.DUPLICATE:
+                return last
+            self.note('교차 견적', mask_text(f'{sib_id} 진행 실패({last.reason[:60]}) — 다음 순위'))
+        if own == float('inf'):
+            return last
+        self.note('교차 견적', f'더 싼 곳이 모두 실패 — {here} 로 산다')
+        self._cross_alts = [q for q in ranked if q not in winners]
+        return None
+
+    def _cross_quote_site(
+        self, a: Assignment, sib: 'BuyerAgent', base: str
+    ) -> 'tuple[BuyerAgent, Assignment, float] | str':
+        """짝 한 곳의 견적 — (짝, 그 사이트 배정, 원가) 또는 뺀 사유. 찾기·견적은 그 사이트 전용 레인에서 한다."""
+        sib_src = source_of(sib.spec.name)
+        sib._dry_run = self._dry_run
+        sib.evidence = []
+        sib._quote_errors = []
+        sib._option_ai = {}
+        sib.reset_repairs()
+        cmp = copy.copy(sib)
+        cmp.bridge = sib.bridge.with_lane(f'{sib_src.key}-cross')
+        cmp._last_login = None
+        try:
+            return self._cross_quote_in_lane(a, cmp, sib, base)
+        finally:
+            try:
+                cmp.tool('run_js', code=_CLOSE_LANE_TABS_JS, safety='no_pay')
+            except AgentFailure as e:
+                self.note(
+                    '교차 견적', mask_text(f'{sib_src.id} 레인 탭 정리 실패: {e.reason[:80]}')
+                )
+
+    def _cross_quote_in_lane(
+        self, a: Assignment, cmp: 'BuyerAgent', sib: 'BuyerAgent', base: str
+    ) -> 'tuple[BuyerAgent, Assignment, float] | str':
+        sib_src = source_of(sib.spec.name)
+        try:
+            found = cmp._find_cross_product(a, base)
+        except AgentFailure as e:
+            return mask_text(f'찾기 실패 {e.reason[:50]}')
+        if isinstance(found, str):
+            return found
+        reason = '후보 없음'
+        for cand in found[:3]:
+            url = str(cand.get('product_url'))
+            order2 = a.order.model_copy(
+                update={'product_url': url, 'sku': url, 'source': sib_src.id, 'account': None}
+            )
+            a2 = a.model_copy(update={'order': order2, 'options': {**a.options, 'no_cross': True}})
+            try:
+                s_acc, s_snap = cmp._pick_cheapest(a2, cmp._candidate_accounts(a2))
+                if sib_src.payment_quotes and _as_float(s_snap.get('cost')) > 0:
+                    cmp._apply_payment_quotes(a2, s_acc, s_snap)
+            except AgentFailure as e:
+                reason = mask_text(f'견적 실패 {e.reason[:50]}')
+                continue
+            bad = own_snapshot_problem(s_snap)
+            if bad:
+                reason = mask_text(f'견적 불가 {bad[:50]}')
+                continue
+            ok, why = cross_option_ok(
+                a.order.option,
+                str(s_snap.get('selected') or ''),
+                str(s_snap.get('product_name') or cand.get('name') or ''),
+            )
+            if not ok:
+                reason = f'옵션 애매 — {why}'[:90]
+                continue
+            self.evidence.extend(cmp.evidence[-3:])
+            a3 = a2.model_copy(update={'order': order2.model_copy(update={'account': s_acc})})
+            return sib, a3, _as_float(s_snap.get('cost'))
+        return reason
+
+    def _find_cross_product(self, a: Assignment, base: str) -> 'list[dict[str, object]] | str':
+        """이 사이트(교차 짝)에서 품번 base 와 정확히 같은 상품 후보(싼 순서). 없으면 사유 문자열.
+
+        `<key>_find_product` 에 {query, keys, brand, option} 을 넘긴다. 돌아온 후보의 품번이 키와 다르거나 이 사이트
+        주소가 아니면 버린다(스크립트를 믿지 않고 한 번 더 본다).
+        """
+        source = source_of(self.spec.name)
+        site_key = (
+            (urlparse(source.home or '').hostname or '').replace('www.', '').replace('hi.', '')
+        )
+        key = alnum_key(base)
+        out = self.script_json(
+            source.find_product_script,
+            {
+                'query': base,
+                'keys': [key],
+                'brand': a.order.brand or '',
+                'option': a.order.option or '',
+            },
+            goal=(
+                f'품번 {base}(영숫자 {key})로 {source.home} 를 검색해, 상품명 토큰이 이 품번과 정확히 같고 브랜드'
+                f'({a.order.brand or "모름"})가 맞는 상품만 싼 순서로 {{found, product_url, name, model, price, candidates}} 를 '
+                '돌려준다. 없으면 found:false. 다른 상품을 같은 것으로 치지 않는다. 결제·장바구니는 누르지 않는다.'
+            ),
+            check=lambda o: (
+                None
+                if not o.get('found')
+                or (site_key and site_key in str(o.get('product_url') or '') and o.get('name'))
+                else f'found 인데 이 사이트({site_key}) 상품 주소·이름이 없다'
+            ),
+        )
+        if not out.get('found'):
+            return str(out.get('note') or '같은 품번 상품 없음')[:80]
+        raw = out.get('candidates')
+        cands = [c for c in raw if isinstance(c, dict)] if isinstance(raw, list) else []
+        if not cands:
+            cands = [out]
+        good = [
+            c
+            for c in cands
+            if alnum_key(str(c.get('model') or '')) == key
+            and site_key in str(c.get('product_url') or '')
+        ]
+        if not good:
+            return f'후보 품번이 {base} 와 다름'
+        return good
+
+    def _buy_cross(self, sib: 'BuyerAgent', a3: Assignment, own: float, cost: float) -> AgentResult:
+        """교차 짝(sib)으로 산다 — 결과 payload 에 '실제 구매처' 한 줄(cross_note)을 싣는다(승인카드·삼바 메모)."""
+        result = self._buy_sibling(sib, a3)
+        if result.status != 'ok':
+            return result
+        here = source_of(self.spec.name).label
+        there = source_of(sib.spec.name).label
+        gap = '' if own == float('inf') else f' ({here} 대비 −{own - cost:,.0f}원)'
+        note = f'실제 구매처: {there}{gap}'
+        return result.model_copy(update={'payload': {**result.payload, 'cross_note': note}})
 
     def _buy_sibling(self, sib: 'BuyerAgent', a3: Assignment) -> AgentResult:
         """교차 비교 짝(sib)으로 산다. 이 사이트 근거를 앞에 붙인다."""
@@ -4255,6 +4475,8 @@ class BuyerAgent(AgentBase):
         self._issued = {}
         # 교차 비교에서 진 짝 사이트 견적(sib, 배정, 원가) — 이 사이트 진행이 실패하면 그것으로 산다
         self._cross_alt: tuple[BuyerAgent, Assignment, float] | None = None
+        # 여러 곳 교차: 진 짝 견적들(싼 순서) — 이 사이트 진행이 실패하면 차례로 대체 구매한다
+        self._cross_alts: list[tuple[BuyerAgent, Assignment, float]] = []
         # 계정 비교(사용자 지시 2026-09-23) — 주문 지정 계정이 없으면 키마스터 계정마다 주문서까지
         # 만들어 원가를 비교하고 가장 싼 계정으로 산다
         accounts = self._candidate_accounts(a)
@@ -4291,6 +4513,8 @@ class BuyerAgent(AgentBase):
         except AgentFailure as e:
             # 이 사이트가 싸서 골랐는데 주문서·배송지 단계에서 막혔다 — 결제 전이니 교차 비교 짝 견적으로 대체 구매한다
             # (사용자 2026-09-27: SSG 스냅샷·배송지 실패 시 H몰로). 중복 구매 흔적은 대체하지 않는다
+            if self._cross_alts and e.fail_reason is not FailReason.DUPLICATE:
+                return self._buy_cross_alts(a, e)
             alt = self._cross_alt
             if alt is None or e.fail_reason is FailReason.DUPLICATE:
                 raise
@@ -4306,6 +4530,34 @@ class BuyerAgent(AgentBase):
             )
             self._log_cross(a, f'{here} 진행 실패 → {sib_id} 대체({e.reason[:60]})')
             return self._buy_sibling(sib, a3)
+
+    def _buy_cross_alts(self, a: Assignment, e: AgentFailure) -> AgentResult:
+        """이 사이트 진행이 결제 전에 실패 — 여러 곳 교차 견적의 남은 사이트로 싼 순서대로 대체 구매한다.
+
+        모두 실패하면 이 사이트의 원래 실패를 그대로 낸다(중복 구매 흔적은 호출부가 대체하지 않는다).
+        """
+        alts, self._cross_alts = self._cross_alts, []
+        here = source_of(self.spec.name).id
+        for sib, a3, other in alts:
+            sib_id = source_of(sib.spec.name).id
+            self.note(
+                '교차 견적',
+                mask_text(
+                    f'{here} 진행 실패({e.reason[:60]}) — {sib_id} {a3.order.account} {other:,.0f}원으로 대체 구매'
+                ),
+            )
+            self._log_cross(a, f'{here} 진행 실패 → {sib_id} 대체({e.reason[:60]})')
+            result = self._buy_cross(sib, a3, float('inf'), other)
+            if result.status == 'ok' or result.fail_reason is FailReason.DUPLICATE:
+                if result.status == 'ok':
+                    there = source_of(sib.spec.name).label
+                    here_label = source_of(self.spec.name).label
+                    note = f'실제 구매처: {there} ({here_label} 진행 실패로 대체)'
+                    result = result.model_copy(
+                        update={'payload': {**result.payload, 'cross_note': note}}
+                    )
+                return result
+        raise e
 
     def _buy_here(
         self, a: Assignment, accounts: list[str], account: str, snap: dict[str, object]

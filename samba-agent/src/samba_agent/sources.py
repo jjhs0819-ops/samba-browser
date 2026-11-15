@@ -70,8 +70,18 @@ class Source(BaseModel):
     # True 면 사이트 머니(무신사머니)가 간편결제(무신사페이) 안의 결제 항목으로 붙어 있다 — 주문서의 '무신사페이'가
     # 곧 무신사머니 결제 창구다(29CM, 실기 2026-09-25: buyer02 가 '결제 가능한 수단 없음'으로 비교에서 빠졌다)
     money_in_pay: bool = False
-    # 같은 상품을 같이 비교할 다른 소싱처 id(예: 무신사 ↔ 29CM) — 더 싼 쪽에서 산다(사용자 2026-09-24)
-    cross_with: str | None = None
+    # 같은 상품을 같이 비교할 다른 소싱처 id(예: 무신사 ↔ 29CM) — 더 싼 쪽에서 산다(사용자 2026-09-24).
+    # 목록이면 여러 곳을 견적해 원가 오름차순으로 산다(GS샵 → [TheHyundai, LOTTEON], 사용자 2026-11-15) — 목록일 때만
+    # 아래 cross_mode·문턱·품번 정확일치·교차 옵션 대조 규칙을 쓴다. 문자열(한 곳)은 예전 규칙 그대로
+    cross_with: str | list[str] | None = None
+    # 목록 교차의 스위치(사용자 2026-11-16 2단계 개시): compare_only = 견적만 하고 근거에 가격을 남긴 뒤 이 사이트로 산다 ·
+    # buy = 문턱을 넘게 싼 곳에서 산다
+    cross_mode: Literal['compare_only', 'buy'] = 'buy'
+    # 목록 교차의 넘어가는 문턱 — 다른 곳이 이 사이트 대비 이 원(₩) 이상 그리고 이 % 이상 싸야 그쪽에서 산다
+    cross_min_gap_won: int = 500
+    cross_min_gap_pct: float = 1.0
+    # 실제 구매처 주문상세 주소 틀('{}' = 소싱주문번호) — 기록이 삼바 타마켓주문링크(ext_order_number)로 보낸다
+    order_detail_url: str | None = None
     # 이 소싱처는 이 결제 제공자로만 결제한다(예: ABC마트·그랜드스테이지 = naver 네이버페이, 사용자 2026-09-24).
     # 전역 허용 수단(SAMBA_ALLOWED_PAY_PROVIDERS)보다 우선한다
     pay_provider: str | None = None
@@ -141,6 +151,25 @@ class Source(BaseModel):
     # 카카오페이 머니 '기본' 할인(사용자 2026-10-16: 1,000원은 쓰지 않는다) — 할인액이 이 값 이하인 카카오페이 줄은
     # 할인이 없는 것으로 본다(후보에서 뺀다). 0 이면 끔
     kakao_basic_discount_won: int = 0
+
+    @property
+    def cross_partners(self) -> list[str]:
+        """교차 비교 짝 소싱처 id 목록(문자열이면 한 개짜리 목록)."""
+        if isinstance(self.cross_with, list):
+            return [x for x in self.cross_with if x]
+        return [self.cross_with] if self.cross_with else []
+
+    @property
+    def multi_cross(self) -> bool:
+        """여러 곳 교차(목록) 규칙을 쓰는가 — cross_with 를 목록으로 적은 소싱처만."""
+        return isinstance(self.cross_with, list) and bool(self.cross_partners)
+
+    def order_detail_link(self, sourcing_order_number: str | None) -> str | None:
+        """이 소싱처 주문상세 주소. 틀이나 번호가 없으면 None."""
+        no = (sourcing_order_number or '').strip()
+        if not self.order_detail_url or not no:
+            return None
+        return self.order_detail_url.replace('{}', no)
 
     @property
     def pay_rule_script(self) -> str:
@@ -258,7 +287,7 @@ class Sources:
     def cross_only(self) -> list[Source]:
         """등록은 안 됐지만(hold) 등록된 소싱처의 교차 비교 짝(cross_with)인 소싱처 — 그 주문은 받지 않고
         짝 소싱처의 교차 비교에서만 쓴다(SSG ↔ H몰, 사용자 2026-09-27)."""
-        wanted = {s.cross_with for s in self.registered() if s.cross_with}
+        wanted = {p for s in self.registered() for p in s.cross_partners}
         return [s for s in self._rows if s.status == 'hold' and s.id in wanted]
 
     def __iter__(self) -> Iterator[Source]:
