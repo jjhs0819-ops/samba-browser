@@ -57,7 +57,8 @@ const det0 = String(args.address_detail || '').replace(/\s+/g, ' ').trim()
 if (!name || !addr) throw new Error('name/address required')
 // 상세가 주소를 다시 담아 오기도 한다 — 검색어는 첫 건물번호까지, 나머지는 상세주소
 const full = det0.startsWith(addr) ? det0 : (addr + ' ' + det0).trim()
-const cut = full.match(/^(.*?\s\d+(?:-\d+)?)(?:\s|$)(.*)$/)
+// 번호 뒤 쉼표도 끊는다('…선유로9나길' + '8, 103동' → '…선유로9나길 8')
+const cut = full.match(/^(.*?\s\d+(?:-\d+)?)(?:[,\s]+|$)(.*)$/)
 const query = cut ? cut[1] : addr, rest = cut ? cut[2].trim() : det0
 const F = await pickForm()
 if (F.err) throw new Error(F.err + (F.why ? ': ' + F.why : ''))

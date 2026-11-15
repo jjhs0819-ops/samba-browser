@@ -8,8 +8,8 @@ const textOf = tr => (tr.split('PAGE TEXT:')[1] || '').replace(/\s+/g, ' ')
 const idOf = l => parseInt(String(l).slice(1))
 const valOf = l => ((l || '').match(/value="([^"]*)"/) || [])[1] || ''
 const norm = s => String(s || '').replace(/[\s()·,-]/g, '')
-// 번호 뒤가 '번길'이면 건물번호가 아니다 — '…로145번길'을 '…로'+'145'로 잘못 읽어 건물번호 옮기기를 건너뛰었다(실기 10-31 FB92C·4072F3)
-const key = s => { const m = String(s || '').match(/([가-힣A-Za-z0-9.]+(?:로|길))\s*(\d+(?:-\d+)?)(?!\d|-\d|번길|길)/); return m ? m[1] + m[2] : '' }
+// 번호 뒤가 '번길'·'나길'이면 건물번호가 아니다 — '…로145번길'·'선유로9나길'을 '…로'+번호로 읽어 건물번호 옮기기를 건너뛰었다(실기 10-31, GS 11-16)
+const key = s => { const m = String(s || '').replace(/(로|길)\s+(\d+(?:번|[가-힣])?길)/g, '$1$2').match(/([가-힣A-Za-z0-9.]+(?:로|길))\s*(\d+(?:-\d+)?)(?!\d|-\d|(?:번|[가-힣])?길)/); return m ? m[1] + m[2] : '' }
 // 더현대가 11-13부터 목록·주문서의 받는 분(장*훈)·건물번호·상세(*******)를 가린다 — 가린 글자는 아무 글자로 보고, 주소는 가린 앞 도로명만 대조
 const mEq = (s, w) => { s = norm(s); w = norm(w); return s === w || (s.includes('*') && s.length === w.length && [...s].every((c, i) => c === '*' || c === w[i])) }
 const stOf = s => (String(s || '').split('*')[0].match(/([가-힣A-Za-z0-9.]+(?:로|길))\s*$/) || [])[1] || ''

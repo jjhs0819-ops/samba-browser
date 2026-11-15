@@ -26,7 +26,9 @@ const seg = t.slice(t.indexOf('이름 순') + 4, t.lastIndexOf('선택완료'))
 const rows = seg.split(/ 수정(?: |$)/).map(nz).filter(r => /\(\d{5}\)/.test(r))
 const radios = els(tr).filter(x => x.role === 'radio')
 // 주소 대조: 도로명+건물번호(숫자)가 같아야
-const road = (addr.match(/[가-힣0-9]+(로|길)\s*\d+(-\d+)?/) || [])[0] || addr
+// 도로명은 길 번호까지 통째로 — 번호 뒤가 '(번|한글)길'이면 건물번호가 아니다('선유로9나길' ≠ '선유로 9', GS 11-16). 번호가 상세에 있으면 붙여 본다
+const ld = /(로|길)$/.test(addr) && nz(args.address_detail).match(/^\d+(-\d+)?(?=[,\s]|$)/)
+const road = ((ld ? addr + ' ' + ld[0] : addr).match(/[가-힣0-9]+(로|길)\s*\d+(-\d+)?(?!\d|-\d|(번|[가-힣])?길)/) || [])[0] || addr
 const idx = rows.findIndex(r => r.startsWith(name) && key(r).includes(key(road)))
 const done = async () => { const d = (await E()).find(x => x.role === 'button' && x.t === '선택완료'); if (d) { await page.click(d.id); await sleep(1500) } }
 if (idx < 0 || radios.length !== rows.length) { await done(); return { ...R, note: idx < 0 ? 'not in list' : `radios ${radios.length} != rows ${rows.length}` } }

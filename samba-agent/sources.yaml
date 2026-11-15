@@ -108,7 +108,20 @@ sources:
     label: GS샵
     home: https://www.gsshop.com/
     login_host: gsshop.com
-    status: active
+    product_id: '[?&]prdid=(\d+)'
+    # 2026-11-16 자동결제 1단계 — 실결제 3건(GS Pay) 검증 후 active
+    status: active  # 2026-11-16 실결제 3건 검증 후 개시(사용자 승인)
+    payment_quotes: true   # gsshop_payment_quotes — GS Pay 간편결제(즉시할인 최대 카드)·네이버페이 두 줄
+    shipping_confirm: true   # gsshop_set_shipping(주문서 칸 입력) → 전화 → gsshop_confirm_shipping(되읽기)
+    compare_accounts: false
+    buy_accounts: [buy-1]
+    order_type: direct
+    customer_phone: false   # 배송 연락처 = 업무폰(키마스터 신원정보)
+    pay_providers: [site, naver]   # GS Pay(site, 결제비밀번호 6자리 KB 결제창) + 네이버페이 — 견적 최저(사용자 2026-11-15)
+    naverpay_cards: [넥슨 현대카드]
+    paid_is_cost: true   # 원가 = 최종 결제금액(쿠폰·바로ON·카드즉시할인 반영)
+    strict_option: true   # 옵션 공백 제외 정확일치만
+    reuse_saved_shipping: false   # 매번 '새로운주소'로 입력(최근사용주소 = 과거 고객이라 쓰지 않는다)
   - id: SSG
     key: ssg
     label: SSG닷컴

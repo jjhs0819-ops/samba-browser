@@ -7,8 +7,9 @@ const els=async(q,sel)=>pe((await G(q,sel)).tree);
 const text=async sel=>((await G(null,sel)).tree.split('PAGE TEXT:')[1]||'').replace(/\s+/g,' ');
 const A=args||{};const name0=String(A.name||'').trim();const name=name0.replace(/\*/g,'O');
 const addr=String(A.address||'').trim();const det=String(A.address_detail||'').trim();
-const full=det.startsWith(addr)?det:addr;
-const m=full.match(/^(.*?(?:로|길)\s+\d+(?:-\d+)?)(?![\d-])/)||full.match(/^(.*?(?:로|길)\d+(?:-\d+)?)(?![\d-])/);
+// 주소에 건물번호가 없고 상세가 번호로 시작하면 합친다. 번호 뒤가 '(번|한글)길'이면 건물번호가 아니다('선유로9나길' ≠ '선유로 9', GS 11-16)
+const full=(det.startsWith(addr)?det:(/^\d/.test(det)&&/(로|길)\s*$/.test(addr)?addr+' '+det:addr)).replace(/(\d+번?[가-힣]?길)(\d)/g,'$1 $2');
+const m=full.match(/^(.*?(?:로|길)\s+\d+(?:-\d+)?)(?![\d-])/)||full.match(/^(.*?(?:로|길)\d+(?:-\d+)?)(?![\d-]|(?:번|[가-힣])?길)/);
 const road=(m?m[1]:addr).replace(/\s/g,'').slice(-8);
 const R={ok:false,name:null,address:null,note:null};
 if(!name||!addr)return{...R,note:'name/address missing'};

@@ -18,20 +18,23 @@ if (!name || !addr) return fail('name·address 인자 없음')
 const oTab = String(args.tab || args.order_tab || '')
 if (!profile && !oTab) return fail('no profile/tab — 주문서 탭을 고를 수 없음')
 // 주소 포함 비교 — 건물번호 뒤에 숫자가 이어지면 다른 주소('사무실길 58' ≠ '사무실길 580')
-const addrHas = (h, w) => { const t = String(w || '').trim().split(/\s+/).filter(Boolean).map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')); return !!t.length && new RegExp(t.join('\\s*') + '(?![-\\d])').test(String(h || '')) }
+const addrHas = (h, w) => { const t = String(w || '').trim().split(/\s+/).filter(Boolean).map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')); return !!t.length && new RegExp(t.join('\\s*') + '(?![-\\d]|(?:번|[가-힣])?길)').test(String(h || '')) }
 
 // 주문 주소는 '미사강변동로95,'·'(민락동, …)'·'백범로 677번길 9' 처럼 지저분하고, 카카오 결과는 '경기 하남시 …' 로 줄여 보인다
 // (실기 2026-10-24: 정확 일치만 찾아 '같은 주소 없음'). 검색어는 다듬고, 결과·되읽기는 도로명+건물번호 열쇠와 시군구로 대조한다
-const clean = s => String(s || '').replace(/\([^)]*\)/g, ' ').replace(/,/g, ' ').replace(/(로|길)\s+(\d+번?길)/g, '$1$2').replace(/([가-힣](?:로|길))(\d+)(?!\d*[가-힣]{0,2}길)/g, '$1 $2').replace(/\s+/g, ' ').trim()
+const clean = s => String(s || '').replace(/\([^)]*\)/g, ' ').replace(/,/g, ' ').replace(/(로|길)\s+(\d+(?:번|[가-힣])?길)/g, '$1$2').replace(/([가-힣](?:로|길))(\d+)(?!\d*[가-힣]{0,2}길)/g, '$1 $2').replace(/\s+/g, ' ').trim()
 const q = clean(addr)
-const km = q.match(/([가-힣A-Za-z0-9.]+(?:로|길))\s*(\d+(?:-\d+)?)/) || q.match(/([가-힣]+(?:동|리|가))\s+(\d+(?:-\d+)?)/)
+// 도로명은 길 번호까지 통째로 — 번호 뒤가 '(번|한글)길'이면 건물번호가 아니다('선유로9나길'을 '선유로 9'로 읽지 않는다, GS 11-16)
+const km = q.match(/([가-힣A-Za-z0-9.]+(?:로|길))\s*(\d+(?:-\d+)?)(?!\d|-\d|(?:번|[가-힣])?길)/) || q.match(/([가-힣]+(?:동|리|가))\s+(\d+(?:-\d+)?)/)
 const rk = km ? norm(km[1] + km[2]) : ''
 const gu = ((q.split(km ? km[1] : '\u0000')[0] || '').match(/[가-힣]+(?:시|군|구)(?=\s)/g) || []).pop() || ''
 // 인천 개편(2026-07): 서구 → 서해구·검단구, 중구 → 영종구·제물포구, 동구 → 제물포구 — 주문은 옛 이름, 검색 결과는 새 이름
 // (실기 10-25: '인천 서구 이음5로 39' 가 검색에선 검단구라 '같은 주소 없음')
 const NEWGU = { 서구: ['서해구', '검단구'], 중구: ['영종구', '제물포구'], 동구: ['제물포구'] }
 const guOk = t => !gu || [gu, ...(/인천/.test(q) ? NEWGU[gu] || [] : [])].some(g => norm(t).includes(g))
-const sameRoad = t => (rk ? norm(t).includes(rk) && guOk(t) : addrHas(t, addr))
+// 열쇠 뒤에 번호·길 이름이 이어지면 다른 곳('…길 8' ≠ '…길 80'·'…길 8-1', '…로 9' ≠ '…로9나길')
+const rkRe = rk ? new RegExp(rk.replace(/[.-]/g, '\\$&') + '(?![-\\d]|(?:번|[가-힣])?길)') : null
+const sameRoad = t => (rkRe ? rkRe.test(norm(t)) && guOk(t) : addrHas(t, addr))
 // 건물번호 뒤 나머지('… 9 가동')는 검색 결과에 안 붙는다 — 상세주소 앞에 붙인다(실기 10-26 Lazada 배대지 '가동' 누락)
 const rest0 = km ? q.slice(q.indexOf(km[0]) + km[0].length).replace(/^[-\d]+/, '').trim() : ''
 if (rest0 && !norm(det).includes(norm(rest0))) det = (rest0 + ' ' + det).trim()

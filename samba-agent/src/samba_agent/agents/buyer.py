@@ -125,14 +125,61 @@ def _shipping_mismatch_shape(expected: dict[str, object], applied: dict[str, obj
     )
 
 
+# 도로명+건물번호. 도로명은 '선유로9나길'·'노해로69길'·'백범로677번길'처럼 길 번호까지 통째로 읽는다 — 번호 뒤가
+# '(번|한글)길'이면 건물번호가 아니다(실기 2026-11-16 GS샵: '선유로9나길' + 상세 '8, …'을 '선유로 9'로 읽어 다른 건물로 감)
+_ROAD_KEY_RE = re.compile(
+    r'([가-힣A-Za-z0-9.]+(?:로|길))\s*(\d+(?:-\d+)?)(?!\d|-\d|(?:번|[가-힣])?길)'
+)
+# 띄어 쓴 길 번호('백범로 677번길 9')는 붙여서 읽는다
+_ROAD_ALLEY_GAP_RE = re.compile(r'(로|길)\s+(\d+(?:번|[가-힣])?길)')
+# 도로명 뒤에 이어지면 다른 길이 되는 꼬리('…로' 뒤 '9나길', '…로9' 뒤 '나길', '…로677' 뒤 '번길')
+_ALLEY_TAIL_RE = re.compile(r'\d*(?:번|[가나다라마바사아자차카타파하])?길')
+
+
 def road_key(address: object) -> str:
     """주소에서 도로명+건물번호(또는 지번 동·리+번지)만 공백 없이 — 결제 직전 주문서에 받는 분 주소가 맞게 들어갔는지
     대조하는 열쇠. 전체 주소는 handoff 에 싣지 않는다(실기 2026-10-02 롯데온 선물: 주소 검색이 다른 도시를 골라 경주로 감)."""
-    text = str(address or '')
-    m = re.search(r'([가-힣A-Za-z0-9.]+(?:로|길))\s*(\d+(?:-\d+)?)', text) or re.search(
-        r'([가-힣]+(?:동|리|가))\s+(\d+(?:-\d+)?)', text
-    )
+    text = _ROAD_ALLEY_GAP_RE.sub(r'\1\2', str(address or ''))
+    m = _ROAD_KEY_RE.search(text) or re.search(r'([가-힣]+(?:동|리|가))\s+(\d+(?:-\d+)?)', text)
     return f'{m.group(1)}{m.group(2)}'.replace(' ', '') if m else ''
+
+
+def shipping_road_key(shipping: dict[str, object]) -> str:
+    """주문 배송지의 도로명+건물번호 열쇠 — 주소에 건물번호가 없고 상세가 번호로 시작하면('…선유로9나길' + '8, 103동 …')
+    상세의 번호까지 붙여 읽는다."""
+    address = str(shipping.get('address') or '')
+    key = road_key(address)
+    if key:
+        return key
+    lead = re.match(r'\s*(\d+(?:-\d+)?)(?=[,\s]|$)', str(shipping.get('address_detail') or ''))
+    return road_key(f'{address} {lead.group(1)}') if lead else ''
+
+
+def ship_key_shown(ship_key: str, flat: str) -> bool:
+    """공백 없는 화면 글자에 그 도로명+건물번호가 보이는가 — 번호가 더 이어지거나('58' ↔ '580'·'58-1') 길 이름이
+    이어지면('선유로9' ↔ '선유로9나길') 다른 곳이다."""
+    if not ship_key:
+        return False
+    return re.search(re.escape(ship_key) + r'(?!\d|-\d|(?:번|[가-힣])?길)', flat) is not None
+
+
+def _addr_contains(a: str, b: str, *, road_only: bool) -> bool:
+    """정규화한 주문 주소 a 와 되읽은 주소 b 중 한쪽이 다른 쪽을 품는가 — 품더라도 바로 뒤에 길 번호가 이어지거나
+    ('선유로9' ⊂ '선유로9나길 8'), 건물번호가 더 길어지거나('58' ⊂ '580'), 번호 없는 주문 주소 뒤에 번호가 붙으면
+    ('…선유로9나길' ⊂ '…선유로9나길 3') 같은 곳으로 보지 않는다."""
+    for short, long in ((a, b), (b, a)):
+        i = long.find(short)
+        if i < 0:
+            continue
+        rest = long[i + len(short) :]
+        if rest and _ALLEY_TAIL_RE.match(rest):
+            continue
+        if short[-1:].isdigit() and re.fullmatch(r'\d+(?:-\d+)?|-\d+', rest):
+            continue
+        if road_only and short is a and re.match(r'\d', rest):
+            continue
+        return True
+    return False
 
 
 def lotteon_safe_name(name: object) -> str:
@@ -184,10 +231,13 @@ def shipping_matches(expected: dict[str, object], applied: dict[str, object]) ->
         return False
     # 주문 주소에 건물번호가 없고 상세주소가 번호로 시작하면('…로' + '29, 5층') 포함 관계만으로는 건물번호를
     # 확인하지 못한다('…로 31' 도 품는다) — 아래의 주소+상세 숫자 비교로 넘긴다
-    number_in_detail = not re.search(r'\d', a) and bool(
+    # 도로명에 숫자가 든 길('…선유로9나길')도 건물번호 없는 주소다 — 숫자 유무가 아니라 도로명으로 끝나는지로 본다
+    # (실기 2026-11-16 GS샵: '선유로9나길' + 상세 '8, …' 주문이 '선유로 9'를 품는다고 통과)
+    road_only = bool(re.search(r'(?:로|길)$', a)) and not road_key(str(expected.get('address', '')))
+    number_in_detail = (road_only or not re.search(r'\d', a)) and bool(
         re.match(r'\s*\d', str(expected.get('address_detail') or ''))
     )
-    if (a in b or b in a) and not number_in_detail:
+    if not number_in_detail and _addr_contains(a, b, road_only=road_only):
         return True
     if re.findall(r'\d+', a) == re.findall(r'\d+', b) and a[-6:] in b:
         return True
@@ -204,7 +254,9 @@ def shipping_matches(expected: dict[str, object], applied: dict[str, object]) ->
     # 마지막: 도로명+건물번호 열쇠와 시·군·구가 같으면 같은 곳이다 — 주소 검색 결과 줄에 지번·우편번호 같은 숫자가
     # 더 붙어 와 숫자 토큰 비교가 어긋났다(실기 2026-10-22 롯데온 직배: 주소 '…답십리로' + 상세 '141, 105동 …' 주문이
     # '배송지 입력 검증에 실패'로 멈춤). 시·군·구가 다른 같은 도로명(나주→경주, 2026-10-02)은 여기서 걸러진다
-    key_exp = road_key(f'{expected.get("address", "")} {expected.get("address_detail") or ""}')
+    key_exp = shipping_road_key(expected) or road_key(
+        f'{expected.get("address", "")} {expected.get("address_detail") or ""}'
+    )
     key_app = road_key(applied.get('address'))
     if not key_exp or key_exp != key_app:
         return False
@@ -592,7 +644,8 @@ NOT_MALL_ERROR = 'not_shinsegaemall'
 BLOCKED_ERROR = 'blocked'
 # 진입 경로(다나와 이동 링크) 오류 — 링크 없음·도착 주소에 제휴(ReferCode) 없음·다른 상품 도착. 스크립트 잘못이 아니라
 # 규칙상 사지 말아야 하는 상태다(H몰 직접 진입 금지, 사용자 2026-09-27) — AI 수리 없이 사람에게 넘긴다
-ENTRY_ERRORS = frozenset({'no_entry', 'no_affiliate', 'wrong_product'})
+# GS샵 바로접속 OFF(baro_off) — 바로ON 혜택(5%)이 빠진 채 사면 안 된다. 스냅샷이 1회 전환을 시도하고도 OFF 면 사람에게(2026-11-16)
+ENTRY_ERRORS = frozenset({'no_entry', 'no_affiliate', 'wrong_product', 'baro_off'})
 # 봇 차단 실패 사유 머리 — 교차 비교 짝이 있으면 그쪽만 견적해 사는 대체 경로로 간다(SSG → H몰)
 BLOCKED_REASON = '사이트 봇 차단'
 _MALL_URL_RE = re.compile(r'shinsegaemall\.ssg\.com|[?&]siteNo=6004(?!\d)')
@@ -694,9 +747,9 @@ def route_cost(snap: dict[str, object]) -> float:
 
 def product_no_of(url: str | None) -> str:
     """상품 주소의 상품번호(무신사 /products/123, 29CM /products/123, a-rt prdtNo=, 슈마커 ProductCode=,
-    SSG itemId=, 패션플러스 /goods/detail/123, H몰 slitmCd=). 없으면 ''."""
+    SSG itemId=, 패션플러스 /goods/detail/123, H몰 slitmCd=, GS샵 prdid=). 없으면 ''."""
     m = re.search(
-        r'(?:/products/|[?&]prdtNo=|[?&]ProductCode=|/catalog/|[?&]itemId=|/goods/detail/|[?&]slitmCd=)(\d+)',
+        r'(?:/products/|[?&]prdtNo=|[?&]ProductCode=|/catalog/|[?&]itemId=|/goods/detail/|[?&]slitmCd=|[?&]prdid=)(\d+)',
         url or '',
     )
     return m.group(1) if m else ''
@@ -1404,7 +1457,7 @@ def pay_card_quote_problem(out: dict[str, object]) -> str | None:
 # 주문서·결제 탭(과 그 팝업)만 닫는다. 다른 레인 탭(lane 표시)은 건드리지 않는다. SSG 주문서는 pay.ssg.com/order/ordPage.ssg, 패션플러스는 /order/<번호>,
 # H몰은 hmall.com/mo/oda/order
 _CLOSE_ORDER_TABS_JS = (
-    "for (const t of await tabs.list()) { if (!t.lane && /order\\/order-form|order\\/checkout|order\\/orderform|pay\\.ssg\\.com\\/order|fashionplus\\.co\\.kr\\/order\\/\\d+|hmall\\.com\\/mo\\/oda\\/order/.test(t.url || '')) "
+    "for (const t of await tabs.list()) { if (!t.lane && /order\\/order-form|order\\/checkout|order\\/orderform|pay\\.ssg\\.com\\/order|fashionplus\\.co\\.kr\\/order\\/\\d+|hmall\\.com\\/mo\\/oda\\/order|gsshop\\.com\\/ord\\/ordsht\\//.test(t.url || '')) "
     '{ try { await tabs.close(t.id) } catch (e) {} } } return "ok"'
 )
 # 레인 보기에서는 제 레인이 연 탭만 보인다 — 전부 닫으면 그 레인 탭만 닫힌다
@@ -3091,8 +3144,10 @@ class BuyerAgent(AgentBase):
 
         계정이 결제수단을 하나로 정해 뒀으면(ACCOUNT_PAY_ONLY) 그것과 겹치는 것만 — buyer02 는 무신사머니만.
         """
-        fixed = source_of(self.spec.name).pay_provider
-        allowed = {fixed} if fixed else self.allowed_pay_providers
+        src = source_of(self.spec.name)
+        fixed = src.pay_provider
+        # 여러 수단을 견적해 최저로 고르는 소싱처(GS샵 = GS Pay site + 네이버페이 naver, 2026-11-15)는 pay_providers 목록
+        allowed = set(src.pay_providers) if src.pay_providers else ({fixed} if fixed else self.allowed_pay_providers)
         only = ACCOUNT_PAY_ONLY.get((account or '').split('@')[0].lower())
         if only:
             allowed = set(only) if allowed is None else (set(allowed) & set(only))
@@ -5059,7 +5114,7 @@ class BuyerAgent(AgentBase):
         if released:
             self._reapply_points(account, released)
         # 결제 직전 주문서 대조용 열쇠(도로명+번호) — 전체 주소는 남기지 않는다
-        self._ship_key = road_key(shipping.get('address'))
+        self._ship_key = shipping_road_key(shipping)
         # 마스킹 규칙이 이름을 가리려면 라벨이 앞에 있어야 한다(ops.masking) — 라벨을 붙여서 가린다
         summary = f'수취인 {shipping.get("name", "")} · {shipping.get("address", "")}'
         self.note('배송지', f'반영 완료 — {mask_text(summary)}')

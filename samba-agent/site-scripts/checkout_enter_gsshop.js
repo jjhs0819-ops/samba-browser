@@ -1,39 +1,109 @@
+// GS샵 주문서에서 결제창을 연다(실결제 진입). 2026-11-16 정찰 기준 재작성.
+// card 글자로 분기: 'GS Pay 간편결제' → #chk-method-gspay + 카드 슬라이드(issuer, 없으면 즉시할인 최대) → KB 결제창(stdpay.kbstar.com)
+//  · '네이버페이' → #chk-method-other + #npayChoice → 네이버페이 창. 비밀번호·카드 선택은 결제 에이전트가 한다.
+// 안전장치: dryRun 은 결제하기 직전 멈춤. 실결제는 expect(옵션)·amount·tab 없으면 안 누름, 최종결제금액 > amount 면 멈춤,
+//  23:50~00:10(KST)엔 안 누름(즉시할인 날짜 바뀜 → ordCfmError). 결제하기 뒤 ordCfmError.gs 면 결제 실패 확정(돈 안 나감).
+// args: card, issuer, profile, dryRun, expect{name,option,selected,product_no}, amount, tab · 반환 {ok,dry,method,card,popup_url,total,order_tab,note}
+const OF = /gsshop\.com\/ord\/ordsht\//
+const num = s => parseInt(String(s || '').replace(/[^\d]/g, ''), 10) || 0
+const tree = async s => String((await page.get(s ? { selector: s } : {})).tree || '')
+const linesOf = tr => tr.split('PAGE TEXT')[0].replace(/\n(?!\[\d+\])/g, ' ').split('\n').filter(l => /^\[\d+\]/.test(l))
+const textOf = tr => (tr.split('PAGE TEXT:')[1] || '').replace(/\s+/g, ' ').trim()
+const idOf = l => parseInt(String(l).slice(1))
+const valOf = l => ((l || '').match(/value="([^"]*)"/) || [])[1] || ''
+const sq = s => String(s || '').replace(/\s+/g, '')
+const finalAmt = t => { const s = sq(t), i = s.lastIndexOf('최종결제금액'); const m = (i >= 0 ? s.slice(i) : s).match(/([\d,]+)원/); return m ? num(m[1]) : 0 }
+const OKCARD = /현대|KB|국민|롯데|신한|농협|NH|우리|BC|비씨|삼성/
+const card = String(args.card || '').trim(), issuer = String(args.issuer || '').trim()
+const gs = /GS\s*Pay|간편결제/i.test(card), np = /네이버/.test(card)
+const R = { ok: false, method: gs ? 'GS Pay 간편결제' : np ? '네이버페이' : card, card: null, popup_url: null }
+const fail = (note, x) => ({ ...R, note, ...(x || {}) })
+const on = v => v != null && v !== false && !/^(false|0|no|)$/i.test(String(v).trim())
+const dry = on(args.dryRun) || on(args.dry_run)
+let e = args.expect
+e = typeof e === 'string' ? { name: e } : e && typeof e === 'object' ? e : {}
+const opt = String(e.selected || e.option || '').trim()
+const amount = Math.round(Number(args.amount) || 0)
+if (!gs && !np) return fail('지원 안 하는 결제수단: ' + card)
+if (!dry && !opt) return fail('no expect', { why: 'need option' })
+if (!dry && !(amount > 0)) return fail('no amount')
+if (!dry && !args.tab) return fail('no tab')
+const kst = new Date(Date.now() + 9 * 3600 * 1000), hm = kst.getUTCHours() * 60 + kst.getUTCMinutes()
+if (!dry && (hm >= 23 * 60 + 50 || hm < 10)) return fail('23:50~00:10 — 카드 즉시할인 날짜 경계라 결제 보류')
+const cand = (await tabs.list()).filter(t => OF.test(t.url || '') && (!args.tab || t.id === args.tab))
+if (cand.length !== 1) return fail(cand.length ? 'order form ambiguous' : 'no order tab')
+const tab = cand[0].id
+R.order_tab = tab
+await tabs.switch(tab)
+if (!(await page.waitFor('결제하기', 8000))) return fail('order form not loaded')
+const baro = textOf(await tree('li.baroOn, #wing-baro-on'))
+if (baro && !/바로접속\s*ON/i.test(baro)) return fail('바로접속 OFF — 결제 안 함')
 
-const list = await tabs.list();
-const t = [...list].reverse().find(x => /\/ord\/ordsht\/ordSht\.gs/.test(x.url||''));
-if (!t) return {error:'no order form tab open'};
-await tabs.switch(t.id);
-await sleep(300);
-const easy = ['토스','카카오페이','네이버페이','페이코'];
-const wantEasy = easy.find(e => (args.card||'').includes(e));
-let method = '';
-if ((args.card||'').includes('GS Pay')) {
-  const id = await page.idOf('GS Pay 간편결제',0);
-  if (id>=0){ await page.click(id); method='GS Pay 간편결제'; }
-} else if (wantEasy) {
-  const otherId = await page.idOf('다른 결제 수단',0);
-  if (otherId>=0){ await page.click(otherId); await sleep(300); }
-  const id = await page.idOf(wantEasy,0);
-  if (id>=0){ await page.click(id); method=wantEasy; }
-} else {
-  const otherId = await page.idOf('다른 결제 수단',0);
-  if (otherId>=0){ await page.click(otherId); await sleep(300); }
-  const crId = await page.idOf('신용카드',0);
-  if (crId>=0){ await page.click(crId); await sleep(300); }
-  const g = await page.get({selector:'select[name="pay_slt_card"]'});
-  method = '신용카드:' + (args.card||'');
-  try { await page.select(await (async()=>{ const gg=await page.get({}); const mm=gg.tree.match(/\[(\d+)\]\s+combobox[^\n]*name=pay_slt_card/); return mm?parseInt(mm[1],10):-1; })(), args.card||''); } catch(e){}
+const radio = async id => {
+  const ls = linesOf(await tree(`#${id}, label[for="${id}"]`))
+  const inp = ls.find(l => /\] (radio|checkbox) /.test(l)), lab = ls.find(l => /\] label /.test(l))
+  if (inp && /value="on"/.test(inp)) return true
+  if (!lab && !inp) return false
+  await page.click(idOf(lab || inp)); await sleep(700)
+  const again = linesOf(await tree(`#${id}`)).find(l => /\] (radio|checkbox) /.test(l))
+  return !again || /value="on"/.test(again)
 }
-await sleep(400);
-const agreeAllId = await page.idOf('위 주문의 상품, 가격, 할인, 배송정보에 동의합니다.',0);
-if (agreeAllId>=0){ await page.click(agreeAllId); await sleep(300); }
-const agreeId = await page.idOf('결제서비스 이용에 동의합니다.',0);
-if (agreeId>=0){ await page.click(agreeId); await sleep(300); }
-const payBtn = await page.idOf('결제하기',0);
-if (payBtn<0) return {ok:false, error:'no pay button', method};
-await page.click(payBtn);
-await sleep(2000);
-const after = await tabs.list();
-const before = list.map(x=>x.id);
-const popup = after.find(x=>!before.includes(x.id));
-return { ok:true, method, popup_url: popup ? popup.url : null };
+// 결제수단
+if (gs) {
+  if (!(await radio('chk-method-gspay'))) return fail('GS Pay 선택 안 됨')
+  const all = []
+  for (let k = 1; k <= 12; k++) {
+    const tr = await tree(`#method-gspay .swiper-slide:nth-of-type(${k})`), t = textOf(tr)
+    if (!t && !linesOf(tr).length) break
+    const m = t.match(/([^\s()]*카드)\s*\(\s*(\d{4})\s*\)/) || t.match(/(\S+)\s*\(\s*(\d{4})\s*\)/)
+    if (m) all.push({ k, card: `${m[1]}(${m[2]})`, last4: m[2], pct: num((t.match(/(\d+)\s*%\s*즉시\s*할인/) || [])[1]), el: linesOf(tr).find(l => !/\] (combobox|option) /.test(l)) })
+  }
+  const ok = all.filter(s => OKCARD.test(s.card) && !/무신사/.test(s.card))
+  const d4 = (issuer.match(/\d{4}/) || [])[0], iname = issuer.replace(/\(.*$/, '').replace(/카드$/, '').trim()
+  const pool = d4 ? ok.filter(s => s.last4 === d4) : iname ? ok.filter(s => s.card.includes(iname)) : ok
+  const best = pool.sort((a, b) => b.pct - a.pct || a.k - b.k)[0]
+  if (!best) return fail(`GS Pay 카드 없음(issuer ${issuer || '-'}; ${all.map(s => s.card).join(',')})`)
+  if (!sq(textOf(await tree('#method-gspay .swiper-slide.on'))).includes(`(${best.last4})`)) {
+    if (best.el) { await page.click(idOf(best.el)); await sleep(900) }
+    if (!sq(textOf(await tree('#method-gspay .swiper-slide.on'))).includes(`(${best.last4})`)) return fail(`GS Pay 카드 ${best.card} 선택 안 됨`)
+  }
+  R.card = best.card
+} else {
+  if (!(await radio('chk-method-other'))) return fail('다른 결제 수단 선택 안 됨')
+  if (!(await radio('npayChoice'))) return fail('네이버페이 선택 안 됨')
+}
+await sleep(800)
+// 동의 — 전체동의 → 1·2 확인, 3(결제서비스)은 보일 때만
+// 전체동의만 화면에 보이고 세부(1·2·3)는 숨겨져 전체동의를 따라간다(실측) — 보이는 것만 켜졌는지 본다
+if (!(await radio('orderAgreeAll'))) return fail('전체 동의 안 켜짐')
+for (const id of ['orderAgree1', 'orderAgree2', 'orderAgree3']) { if (linesOf(await tree(`#${id}`)).length && !(await radio(id))) return fail(`동의 ${id} 안 켜짐`) }
+
+// 누르기 직전 재판독 — 옵션·상품번호·받는분·최종결제금액
+const t1 = textOf(await tree())
+if (opt && !/^단일$/.test(opt) && !sq(t1).includes(sq(opt))) return fail('order form mismatch', { why: `option ${opt} 없음` })
+const pno = String(e.product_no || '').trim()
+const pids = [...new Set((String(await page.find('prdid=')).match(/prdid=\d+/g) || []).map(s => s.slice(6)))]
+if (pno && pids.length && !pids.includes(pno)) return fail('order form mismatch', { why: `product ${pids.join(',')} != ${pno}` })
+if (!valOf(linesOf(await tree('#rcvrNm0'))[0]).trim()) return fail('받는분 비었음')
+const total = finalAmt(textOf(await tree('.purchase-price')))
+R.total = total
+if (!(total > 0)) return fail(`total ${total}`)
+if (amount > 0 && total > amount) return fail(`total ${total} > expected ${amount}`)
+const pay = linesOf(await tree('#btn_order_sheet_payment'))[0]
+if (!pay) return fail('pay button not found')
+if (dry) return { ...R, ok: true, dry: true, order_button: idOf(pay), note: 'dryRun: 결제하기 전 멈춤' }
+
+const before = new Set((await tabs.list()).map(t => t.id))
+await page.click(idOf(pay))
+const host = gs ? /stdpay\.kbstar\.com/ : /pay\.naver\.com|naver\.com/
+let popup = null, err = null
+for (let i = 0; i < 40 && !popup && !err; i++) {
+  await sleep(300)
+  const ls = await tabs.list()
+  popup = ls.find(t => !before.has(t.id) && host.test(t.url || '')) || null
+  err = ls.find(t => /ordCfmError\.gs/.test(t.url || '')) || null
+}
+if (err) { await tabs.switch(err.id); const t = textOf(await tree()); return fail('결제 실패 확정(ordCfmError, 결제 안 됨): ' + ((t.match(/사유\s*:?\s*([^.]{0,80})/) || [])[1] || t.slice(0, 80)), { error: 'pay_failed' }) }
+if (!popup) return fail('no payment popup @ ' + String(await page.url()).replace(/^https?:\/\//, '').split('?')[0].slice(0, 60))
+await tabs.switch(popup.id)
+return { ...R, ok: true, popup_url: popup.url, note: gs ? 'GS Pay 결제창 — 키패드 대기' : '네이버페이 결제창' }
