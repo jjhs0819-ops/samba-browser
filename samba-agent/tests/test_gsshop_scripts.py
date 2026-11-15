@@ -187,9 +187,9 @@ def test_견적은_GS_Pay_와_네이버페이_두_줄(tmp_path: Path) -> None:
     st['map']['#total_ord_amt_span'] = {'text': '138,358'}  # type: ignore[index]
     got = _run(tmp_path, 'gsshop_payment_quotes', st, {'tab': 't1'})
     q = got['r']['quotes']
-    # 가짜 화면은 수단을 바꿔도 같은 금액 → 동률이면 네이버페이가 앞
-    assert [x['method'] for x in q] == ['네이버페이', 'GS Pay 간편결제']
-    assert q[1]['card'] == '롯데카드(5236)' and q[1]['discount_pct'] == 5
+    # 가짜 화면은 수단을 바꿔도 같은 금액 → 동률이면 GS Pay 가 앞(검증된 경로)
+    assert [x['method'] for x in q] == ['GS Pay 간편결제', '네이버페이']
+    assert q[0]['card'] == '롯데카드(5236)' and q[0]['discount_pct'] == 5
     assert got['r']['base_cost'] == 138358
 
 

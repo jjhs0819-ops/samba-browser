@@ -1,6 +1,6 @@
 // GS샵 결제수단 견적 — 주문서에서 (a) GS Pay 간편결제 + 즉시할인 최대 카드 (b) 다른 결제 수단 > 네이버페이 를 차례로 골라
 // 오른쪽 요약 #right_total_ord_amt '최종결제금액'을 읽는다. 결제하기는 누르지 않는다. 2026-11-16 정찰 기준.
-// 카드 즉시할인은 날짜별로 바뀌고 1인 1일 20만원 한도 → 매번 다시 읽는다. 동률이면 네이버페이 줄을 앞에.
+// 카드 즉시할인은 날짜별로 바뀌고 1인 1일 20만원 한도 → 매번 다시 읽는다. 동률이면 GS Pay 줄을 앞에(11-16 실결제 3건 검증된 경로).
 // args: profile, tab · 반환 {quotes:[{method,card,cost,reward,points_used,discount_pct}],base_cost,order_tab,methods_seen,note}
 const OF = /gsshop\.com\/ord\/ordsht\//
 const num = s => parseInt(String(s || '').replace(/[^\d]/g, ''), 10) || 0
@@ -75,5 +75,5 @@ if (o === 'on') {
   } else notes.push('네이버페이 라디오 ' + n)
 } else notes.push('다른 결제 수단 라디오 ' + o)
 
-quotes.sort((a, b) => a.cost - b.cost || (a.method === '네이버페이' ? -1 : 1))
+quotes.sort((a, b) => a.cost - b.cost || (a.method === '네이버페이' ? 1 : -1))
 return { quotes, base_cost, order_tab: tab, methods_seen, note: notes.join('; ') || null }
