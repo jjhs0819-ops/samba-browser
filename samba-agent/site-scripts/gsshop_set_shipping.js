@@ -1,8 +1,8 @@
-// GS샵 주문서 배송지 입력 — 매번 '새로운주소'로 새로 넣는다(주소록 재사용 안 함, sources reuse_saved_shipping:false).
+// GS샵 주문서 배송지 입력 — 매번 '새로운주소'로 새로 넣는다(주소록 재사용 안 함).
 // 받는분 #rcvrNm0 → '기본 배송지로 등록'(#baseDlvpRegReqFlg0) 해제 → 우편번호 찾기 search_zip('0') 팝업(JrZipCodeStart.gs)에서
-// 도로명+건물번호 정확일치 줄만 고름(부분일치가 섞여 나온다) → 나머지주소 → '배송지로 등록' → 주문서 칸 되읽기.
-// 전화: 앞자리 010(기본값 확인) + #genrlTxnoTelno0·#genrlDtlTelno0 을 비워 phone_field_ids 로 돌려준다(하네스가 업무폰).
-// 시도명은 대조에서 뺀다(전남광주통합특별시 ↔ 전라남도) — 시군구+도로명+번호. 2026-11-16 정찰 기준.
+// 도로명+건물번호 정확일치 줄만 → 나머지주소 → '배송지로 등록' → 되읽기.
+// 전화: 010 확인 + 가운데·끝 칸은 비워 phone_field_ids 로 반환(하네스가 업무폰).
+// 시도명은 대조에서 뺀다(전남광주통합특별시↔전라남도).
 // args: name, address, address_detail, postal_code, profile, tab
 const OF = /gsshop\.com\/ord\/ordsht\//
 const tree = async s => String((await page.get(s ? { selector: s } : {})).tree || '')
@@ -11,11 +11,12 @@ const textOf = tr => (tr.split('PAGE TEXT:')[1] || '').replace(/\s+/g, ' ').trim
 const idOf = l => parseInt(String(l).slice(1))
 const valOf = l => ((l || '').match(/value="([^"]*)"/) || [])[1] || ''
 const norm = s => String(s || '').replace(/[\s()·,-]/g, '')
-// 번호 뒤가 '번길'이면 건물번호가 아니다(더현대 실기 10-31)
-const key = s => { const m = String(s || '').match(/([가-힣A-Za-z0-9.]+(?:로|길))\s*(\d+(?:-\d+)?)(?!\d|-\d|번길|길)/); return m ? m[1] + m[2] : '' }
+// 도로명은 '선유로9나길'처럼 길 번호까지 통째로(11-16 '선유로 9' 오인)
+const RX = /([가-힣A-Za-z0-9.]*?[가-힣A-Za-z.](?:로|길)(?:\d+(?:번|[가-힣])?길)?)\s*(\d+(?:-\d+)?)(?!\d|-\d|(?:번|[가-힣])?길)/
+const key = s => { const m = String(s || '').match(RX); return m ? m[1] + m[2] : '' }
 const fail = (note, x) => ({ ok: false, note, ...(x || {}) })
 const name = String(args.name || '').trim(), addr0 = String(args.address || '').trim(), det0 = String(args.address_detail || '').trim()
-// 주소에 건물번호가 없고 상세가 번호로 시작하면 번호를 주소로 옮긴다(더현대 실기 10-29). 상세가 번호뿐이면 상세에도 둔다
+// 주소에 건물번호가 없고 상세가 번호로 시작하면 번호를 주소로 옮긴다
 const n0 = key(addr0) ? null : det0.match(/^\s*(\d+(?:-\d+)?)\s*,?\s*/)
 const addr = n0 ? `${addr0} ${n0[1]}` : addr0, det = n0 ? (det0.slice(n0[0].length).trim() || n0[1]) : det0
 const zipWant = String(args.postal_code || '').replace(/\D/g, '')
@@ -65,7 +66,7 @@ const done = async note => { try { await tabs.close(pop.id) } catch (e) {} await
 let box = null
 for (let i = 0; i < 12 && !box; i++) { box = linesOf(await tree()).find(l => /\] textbox /.test(l)); if (!box) await sleep(400) }
 if (!box) return done('주소 검색칸 없음')
-const m = addr.match(/([가-힣A-Za-z0-9.]+(?:로|길))\s*(\d+(?:-\d+)?)(?!\d|-\d|번길|길)/)
+const m = addr.match(RX)
 await page.type(idOf(box), `${m[1]} ${m[2]}`, false); await sleep(200)
 const sb = linesOf(await tree()).find(l => /\] (button|\S+) "검색"/.test(l) && !/textbox/.test(l))
 if (sb) await page.click(idOf(sb)); else await page.type(idOf(box), `${m[1]} ${m[2]}`, true)
@@ -95,14 +96,16 @@ await tabs.switch(tab); await sleep(600)
 // 팝업이 닫힌 직후 주문서가 잠깐 응답 없음(배송지 재계산) — 살아날 때까지 기다린다
 for (let i = 0; i < 12; i++) { try { await page.get({ selector: '#rcvrNm0' }); break } catch (e) { await sleep(1000) } }
 
-// 3) 주문서 되읽기 — 등록 뒤 주소는 #roadNmbaseAddr0('서울 동대문구 답십리로 27')·#roadNmdtlAddr0 에 보인다(실측)
+// 3) 되읽기 — 등록 뒤 주소는 #roadNmbaseAddr0·#roadNmdtlAddr0
 nameL = await one('#rcvrNm0')
 if (norm(valOf(nameL)) !== norm(name)) { await page.type(idOf(nameL), name, false); await sleep(200); nameL = await one('#rcvrNm0') }
 const zipL = await one('#zipCode1_0'), roadL = (await one('#roadNmbaseAddr0')) || (await one('#baseAddr0')), detL = (await one('#roadNmdtlAddr0')) || (await one('#dtlAddr0'))
-const road = valOf(roadL), dt = valOf(detL), zipGot = valOf(zipL).replace(/\D/g, '')
+const road = valOf(roadL); let dt = valOf(detL), zipGot = valOf(zipL).replace(/\D/g, '')
 if (key(road) !== wk) return fail('주소가 주문서에 안 들어감: ' + (road ? 'key ' + key(road) : '빈칸'), R)
 if (zip && zipGot && zipGot !== zip) return fail(`우편번호 다름 ${zipGot}`, R)
-if (detIn && dt && norm(dt) !== norm(detIn) && !norm(dt).includes(norm(detIn))) return fail('상세주소가 넣은 값과 다르다', R)
+// 상세=지번이면 GS가 비우고 결제를 막는다(11-16) → 직접 넣는다
+if (detIn && !dt.trim() && detL) { await page.type(idOf(detL), detIn, false); await sleep(300); dt = valOf(await one('#roadNmdtlAddr0')) }
+if (detIn && norm(dt) !== norm(detIn) && !norm(dt).includes(norm(detIn))) return fail('상세주소가 넣은 값과 다르다', R)
 const notes = []
 if (/value="on"/.test(await base())) notes.push('기본 배송지로 등록이 다시 켜짐')
 if (valOf(await one('#genrlTxnoTelno0')) || valOf(await one('#genrlDtlTelno0'))) notes.push('phone field not empty')

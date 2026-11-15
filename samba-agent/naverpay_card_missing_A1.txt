@@ -1,0 +1,9 @@
+TABS list_tabs 실패: RESPX: <Request('POST', 'http://127.0.0.1:47811/tool/list_tabs')> not mocked!
+==== PAGE
+INTERACTIVE ELEMENTS:
+[6] button "결제수단 전체보기"
+[12] button "이전 결제수단"
+[14] button "다음 결제수단"
+[25] button "동의하고 결제하기"
+PAGE TEXT:
+결제금액 52000 원 결제 수단 달달 하나 체크카드(그린, 후불교통) 선택됨 결제수단 전체보기 하나 2325 달달 하나 체크카드(그린, 후불교통) 선택 현대 2503 넥슨현대UNLIMITED 선택 현대 3104 무신사 현대카드 선택 동의하고 결제하기
