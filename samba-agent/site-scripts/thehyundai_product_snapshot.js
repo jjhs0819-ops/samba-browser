@@ -50,7 +50,8 @@ if (!boxes.length) {
   options=['단일']
   if (want&&!/단일|free|one/i.test(want)) return {...base,options,note:'size not available: '+want}
 } else {
-  if (boxes.length!==wantParts.length&&boxes.length!==1) return {...base,options: [],note:`option shape ${boxes.length} boxes vs '${want}'`}
+  if (boxes.length>1&&wantParts.length>boxes.length){const k=wantParts.length-boxes.length+1;wantParts.splice(0,k,wantParts.slice(0,k).join('/'))}
+if (boxes.length!==wantParts.length&&boxes.length!==1) return {...base,options: [],note:`option shape ${boxes.length} boxes vs '${want}'`}
   const parts=boxes[0]==='옵션을 선택해 주세요.'?[want]:boxes.length===1?[wantParts[wantParts.length - 1]]:wantParts
   for (let i=0;i<boxes.length; i++) {
     const box=await combo(boxes[i])
