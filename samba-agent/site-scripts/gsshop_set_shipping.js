@@ -1,8 +1,8 @@
 // GS샵 주문서 배송지 입력 — 매번 '새로운주소'로 새로 넣는다(주소록 재사용 안 함).
-// 받는분 #rcvrNm0 → '기본 배송지로 등록'(#baseDlvpRegReqFlg0) 해제 → 우편번호 찾기 search_zip('0') 팝업(JrZipCodeStart.gs)에서
+// 받는분 → 기본배송지 해제 → 우편번호 팝업에서
 // 도로명+건물번호 정확일치 줄만 → 나머지주소 → '배송지로 등록' → 되읽기.
-// 전화: 010 확인 + 가운데·끝 칸은 비워 phone_field_ids 로 반환(하네스가 업무폰).
-// 시도명은 대조에서 뺀다(전남광주통합특별시↔전라남도).
+// 전화 가운데·끝 칸은 비워 반환(하네스가 업무폰)
+// 시도명은 대조에서 뺀다.
 // args: name, address, address_detail, postal_code, profile, tab
 const OF = /gsshop\.com\/ord\/ordsht\//
 const tree = async s => String((await page.get(s ? { selector: s } : {})).tree || '')
@@ -11,9 +11,9 @@ const textOf = tr => (tr.split('PAGE TEXT:')[1] || '').replace(/\s+/g, ' ').trim
 const idOf = l => parseInt(String(l).slice(1))
 const valOf = l => ((l || '').match(/value="([^"]*)"/) || [])[1] || ''
 const norm = s => String(s || '').replace(/[\s()·,-]/g, '')
-// 도로명은 '선유로9나길'처럼 길 번호까지 통째로(11-16 '선유로 9' 오인)
-const RX = /([가-힣A-Za-z0-9.]*?[가-힣A-Za-z.](?:로|길)(?:\d+(?:번|[가-힣])?길)?)\s*(\d+(?:-\d+)?)(?!\d|-\d|(?:번|[가-힣])?길)/
-const key = s => { const m = String(s || '').match(RX); return m ? m[1] + m[2] : '' }
+// 도로명은 '선유로9나길'·'이음5로'처럼 통째로
+const RX = /([가-힣A-Za-z0-9.]*?(?:로|길)(?:\d+(?:번|[가-힣])?길)?)\s*(\d+(?:-\d+)?)(?!\d|-\d|(?:번|[가-힣])?길)/
+const key = s => { const m = String(s || '').replace(/(로|길)\s+(\d+(?:번|[가-힣])?길)/g, '$1$2').match(RX); return m ? m[1] + m[2] : '' }
 const fail = (note, x) => ({ ok: false, note, ...(x || {}) })
 const name = String(args.name || '').trim(), addr0 = String(args.address || '').trim(), det0 = String(args.address_detail || '').trim()
 // 주소에 건물번호가 없고 상세가 번호로 시작하면 번호를 주소로 옮긴다
@@ -66,7 +66,7 @@ const done = async note => { try { await tabs.close(pop.id) } catch (e) {} await
 let box = null
 for (let i = 0; i < 12 && !box; i++) { box = linesOf(await tree()).find(l => /\] textbox /.test(l)); if (!box) await sleep(400) }
 if (!box) return done('주소 검색칸 없음')
-const m = addr.match(RX)
+const m = addr.replace(/(로|길)\s+(\d+(?:번|[가-힣])?길)/g, '$1$2').match(RX)
 await page.type(idOf(box), `${m[1]} ${m[2]}`, false); await sleep(200)
 const sb = linesOf(await tree()).find(l => /\] (button|\S+) "검색"/.test(l) && !/textbox/.test(l))
 if (sb) await page.click(idOf(sb)); else await page.type(idOf(box), `${m[1]} ${m[2]}`, true)
