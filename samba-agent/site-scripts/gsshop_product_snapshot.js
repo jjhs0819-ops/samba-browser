@@ -1,4 +1,3 @@
-// GS샵 스냅샷(결제 없음). 규칙·정찰: rules/gsshop_recon_1115.md
 const OF = /gsshop\.com\/ord\/ordsht\//
 const num = s => parseInt(String(s || '').replace(/[^\d]/g, ''), 10) || 0
 const tabId = r => (String(r).match(/tab (\S+)/) || [])[1] || null
@@ -58,9 +57,12 @@ let cur = null
 for (let i = 0; i < 12 && !cur; i++) { cur = linesOf(await tree('#prditmidSel a.current'))[0]; if (!cur) await sleep(500) }
 let options = [], selected = null
 if (!cur) {
-  options = ['단일']
-  if (want && !/단일|free|one/i.test(want)) return { ...base, options, note: 'size not available: ' + want }
-  selected = '단일'
+  // 미리 담긴 옵션=주문 옵션일 때만
+  const one = sq(textOf(await tree('[class*=option] dt'))), w = sq(want)
+  const pre = want && one && w && !one.split(w).join('')
+  options = [pre ? want : '단일']
+  if (want && !pre && !/단일|free|one/i.test(want)) return { ...base, options, note: 'size not available: ' + want }
+  selected = pre ? want : '단일'
 } else {
   let items = []
   for (let k = 0; k < 2 && !items.length; k++) {
@@ -96,13 +98,11 @@ if (!OF.test(ou)) return { ...base, options, selected, error: 'no_checkout', not
 if (!(await page.waitFor('결제하기', 12000))) return { ...base, options, selected, error: 'no_checkout', note: '주문서 로딩 실패', order_tab: tid }
 await sleep(800)
 
-// 주문서 되읽기 — 옵션 글자·수량·상품번호(prdid 링크)
 const t1 = textOf(await tree())
 const R = { ...base, options, selected, order_tab: tid, product_tab: null }
 if (selected !== '단일' && !sq(t1).includes(bare(selected))) return { ...R, error: 'order_form_mismatch', note: `주문서 불일치: option ${selected} 없음` }
 const pids = [...new Set((String(await page.find('prdid=')).match(/prdid=\d+/g) || []).map(s => s.slice(6)))]
 if (pids.length && !pids.includes(pno)) return { ...R, error: 'order_form_mismatch', note: `주문서 불일치: 상품번호 ${pids.join(',')}` }
-// 수량 = 상품 줄 textbox name=qty<단품번호> value. 줄이 2개 이상이면 불일치
 const qms = [...(await tree()).matchAll(/name=qty\d+ value="(\d+)"/g)]
 if (qms.length > 1) return { ...R, error: 'order_form_mismatch', note: `주문서 불일치: 상품 줄 ${qms.length}개` }
 const itQty = qms.length ? num(qms[0][1]) : null

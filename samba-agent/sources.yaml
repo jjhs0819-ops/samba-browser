@@ -129,7 +129,7 @@ sources:
     # 3곳 교차 견적(사용자 2026-11-15): 같은 품번을 더현대·롯데온(롯데백화점)에서도 견적해 가장 싼 곳에서 산다(단방향 —
     # 더현대·롯데온 주문은 GS샵을 보지 않는다). 개시 순서(2026-11-16): compare_only 1주(근거에 3곳 가격만) → buy
     cross_with: [TheHyundai, LOTTEON]
-    cross_mode: compare_only
+    cross_mode: buy  # 2026-11-16 사용자: 완전 자동(첫날 더현대 -19,530원 사례)
     cross_min_gap_won: 500   # GS샵 대비 500원 이상 그리고
     cross_min_gap_pct: 1.0   # 1% 이상 싸야 다른 곳에서 산다(동률·근소 차는 GS샵)
   - id: SSG
