@@ -1,6 +1,4 @@
-// GS샵 스냅샷 — 상품 → 옵션(정확일치) → 바로구매 → 주문서 되읽기(결제 없음). 2026-11-16 정찰(rules/gsshop_recon_1115.md) 기준 재작성.
-// 규칙: 바로접속 ON 이 아니면 바로구매 안 누름(error baro_off) · 옵션은 공백 뺀 정확일치만, 못 맞추면 바로구매 금지.
-// args: sku(prdid 또는 상품 URL), size, qty, profile, keepOrderTabs
+// GS샵 스냅샷(결제 없음). 규칙·정찰: rules/gsshop_recon_1115.md
 const OF = /gsshop\.com\/ord\/ordsht\//
 const num = s => parseInt(String(s || '').replace(/[^\d]/g, ''), 10) || 0
 const tabId = r => (String(r).match(/tab (\S+)/) || [])[1] || null
@@ -15,7 +13,6 @@ const P = args.profile ? { profile: args.profile } : {}
 const sku = String(args.sku || '').trim()
 const want = String(args.size || '').trim()
 const qty = Math.max(1, parseInt(args.qty, 10) || 1)
-// 최종결제금액(카드 즉시할인 반영) — 마지막 '최종결제금액' 뒤 첫 'N원'
 const finalAmt = t => { const s = sq(t), i = s.lastIndexOf('최종결제금액'); const m = (i >= 0 ? s.slice(i) : s).match(/([\d,]+)원/); return m ? num(m[1]) : 0 }
 
 if (!args.keepOrderTabs) for (const x of await tabs.list()) if (OF.test(x.url || '')) { try { await tabs.close(x.id) } catch (e) {} }
@@ -29,16 +26,15 @@ const loaded = async () => {
   if (await page.waitFor(/바로구매|판매가 종료|일시품절|품절/, 15000)) return null
   const t = textOf(await tree())
   if (/Access Denied|차단|비정상적인 접근|captcha/i.test(t)) return { ...base, options: [], error: 'blocked', note: '차단 화면: ' + t.slice(0, 60) }
+  if (/GS ?SHOP/i.test(await page.title()) && !linesOf(await tree('#ordButtn')).length) return { ...base, options: [], sold_out: true, error: 'sold_out', note: '바로구매 없음(판매종료)' }
   return { ...base, options: [], error: 'no_product', note: '상품 화면 안 열림' }
 }
 let bad = await loaded()
 if (bad) return bad
 const LOGIN = { ...base, options: [], error: 'login_required', note: '로그인 안 됨(로그아웃 링크 없음·인증 화면)' }
 if (!/\] \S+ "로그아웃"/.test(String(await page.find('로그아웃')))) return LOGIN
-// 바로접속 — 헤더 LI.baroOn / 윙 #wing-baro-on '바로접속 ON'. OFF 면 바로ON 5% 혜택이 빠진다(§17)
 const baroOn = async () => /바로접속\s*ON/i.test(textOf(await tree('#members-link .baroOn, li.baroOn, #wing-baro-on')))
 if (!(await baroOn())) {
-  // 1회 전환: baroOn.gs 의 btn_off 스위치(부모 a) 클릭 → 2초 → 상품 재진입 → 재확인
   const ev = await open('https://event.gsshop.com/event/pc/baroOn.gs')
   await page.waitFor(/바로방문|로그인|인증/, 10000)
   if (/login|인증/i.test(await page.url())) { try { await tabs.close(ev) } catch (e) {} return LOGIN }
@@ -58,7 +54,6 @@ if (!linesOf(await tree('#ordButtn')).length) {
   return { ...base, options: [], note: 'buy button not found' }
 }
 
-// 옵션 드롭다운 #prditmidSel(id 중복→항목 중복 제거, 복제본 #prditmidSelR 안 씀). 늦으면 6초 재시도
 let cur = null
 for (let i = 0; i < 12 && !cur; i++) { cur = linesOf(await tree('#prditmidSel a.current'))[0]; if (!cur) await sleep(500) }
 let options = [], selected = null
@@ -74,7 +69,6 @@ if (!cur) {
   }
   if (!items.length) return { ...base, options: [], note: 'no options(옵션 목록 안 열림)' }
   options = items.map(o => o.t)
-  // 품절 = 글자의 '품절'(data-value 는 스냅샷으로 못 읽음)
   const hits = items.filter(o => bare(o.t) === sq(want))
   if (hits.length !== 1) return { ...base, options, note: hits.length ? `option ambiguous: ${want}` : `option not matched: ${want}` }
   const hit = hits[0]
@@ -85,11 +79,13 @@ if (!cur) {
   if (!sq(dt).includes(bare(hit.t))) return { ...base, options, note: '옵션 선택 미반영(#selectedOpt 에 없음)' }
   selected = hit.t
 }
-// 수량 — #selectedOpt 수량칸에 직접 넣는다(증감 버튼 글자 미확인). 주문서 되읽기로 검증
+// 수량: 칸에 직접 치면 바로구매 무반응(11-16) → 칸 뒤 +링크 clickNative(일반 click은 2→6 튐)
 if (qty > 1) {
-  const q = linesOf(await tree('#selectedOpt')).find(l => /\] textbox /.test(l))
-  if (!q) return { ...base, options, selected, note: '수량칸 없음' }
-  await page.type(idOf(q), String(qty), false); await sleep(800)
+  const L = linesOf(await tree('#selectedOpt')), k = L.findIndex(l => /\] textbox /.test(l))
+  if (k < 0 || !/\] link /.test(L[k + 1] || '')) return { ...base, options, selected, note: '수량칸 없음' }
+  for (let i = 1; i < qty; i++) { await page.clickNative(idOf(L[k + 1])); await sleep(1200) }
+  const v = (linesOf(await tree('#selectedOpt')).find(l => /\] textbox /.test(l)) || '').match(/value="(\d+)"/)
+  if (!v || +v[1] !== qty) return { ...base, options, selected, note: '수량 반영 실패' }
 }
 const buy = linesOf(await tree('#ordButtn'))[0]
 await page.click(idOf(buy))
