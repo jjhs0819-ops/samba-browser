@@ -3353,6 +3353,18 @@ class BuyerAgent(AgentBase):
                 src.kakao_basic_discount_won,
                 payable,
             )
+            if picked is None and phone_wait and a.options.get('no_cross'):
+                # 교차 견적·교차 구매(사용자 2026-11-17): 폰 승인 수단 할인은 로봇이 못 낸다 — 사장님 폰을 기다리지 않고
+                # 로봇이 낼 수 있는 수단(L.PAY·네이버페이 등)만으로 같은 규칙을 다시 적용해 그 가격으로 비교·결제한다
+                self.note('결제 규칙', f'{why} → 교차 비교라 로봇 결제 가능 수단으로 다시 견적')
+                picked, why, phone_wait = pick_discounted_or_fallback(
+                    list(quotes),
+                    _as_float(out.get('base_cost')),
+                    src.pay_fallback_method,
+                    list(src.pay_fallback_cards),
+                    src.kakao_basic_discount_won,
+                    payable,
+                )
             if picked is None:
                 raise AgentFailure(
                     'needs_human',

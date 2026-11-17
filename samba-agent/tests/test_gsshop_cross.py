@@ -585,3 +585,37 @@ def test_교차_구매_승인카드는_실제_구매처를_보이고_자동승�
         'pay', {'order': order, 'results': {'buyer.gsshop': same}, 'dry_run': False}
     )  # type: ignore[typeddict-item]
     assert req2.source == 'GSShop'
+
+
+def test_롯데온_교차견적은_폰승인_할인이_최대여도_로봇_수단_가격으로_비교한다() -> None:
+    """실기 2026-11-17 202611167EC649: 롯데온 최저가가 카카오페이(폰 승인) 68,440원이라 '폰 결제 대기'로 견적 실패 →
+    GS샵 86,400원에 샀다. 교차 견적·구매는 사장님 폰을 기다리지 않고 로봇 결제 가능 수단(네이버페이) 가격으로 비교한다.
+    롯데온 직접 주문은 그대로 폰 결제 대기다."""
+    from samba_agent.agents import buyer as buyer_mod
+    from samba_agent.agents.base import AgentFailure
+    from samba_agent.agents.contracts import FailReason
+
+    agent = buyer_mod.BuyerAgent.__new__(buyer_mod.BuyerAgent)
+    agent.evidence = []
+    agent.spec = type('S', (), {'name': 'buyer.lotteon'})()
+    agent.step = lambda *_: None
+    agent.note = lambda *_: None
+    agent._payable_providers = lambda _account: {'site', 'naver'}
+    agent.json_tool = lambda *_, **__: {
+        'quotes': [
+            {'method': '카카오페이', 'card': '롯데카드', 'cost': 68440, 'paid': 68440},
+            {'method': '네이버페이', 'card': None, 'cost': 76040, 'paid': 76040},
+        ],
+        'base_cost': 76040,
+    }
+    methods = ['카카오페이', '네이버페이']
+
+    direct = type('A', (), {'options': {}})()
+    with pytest.raises(AgentFailure) as e:
+        agent._apply_payment_quotes(direct, 'buy-1', {'cost': 76040, 'methods': methods})
+    assert e.value.fail_reason is FailReason.PAY_RULE_STOP
+
+    cross = type('A', (), {'options': {'no_cross': True}})()
+    snap: dict[str, object] = {'cost': 76040, 'methods': methods}
+    agent._apply_payment_quotes(cross, 'buy-1', snap)
+    assert snap['pay_method'] == '네이버페이' and snap['cost'] == 76040.0
