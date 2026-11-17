@@ -9,6 +9,7 @@ import logging
 import re
 import threading
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -166,12 +167,17 @@ class AgentBase:
 
     def _resave_script(self, script: str) -> bool:
         """앱 저장 파일의 현재 코드로 같은 이름을 다시 저장한다(내용 그대로). 다시 넣었으면 True."""
-        from samba_agent.ops.site_scripts import app_scripts_path, load_app_scripts
+        from samba_agent.ops.site_scripts import BUNDLE_DIR, app_scripts_path, load_app_scripts
 
+        # 상주 로봇은 SAMBA_APP_DATA 를 .env 로만 받는다(프로세스 환경변수엔 없음, 실기 11-17 재처리 첫 시도 불발)
+        path = app_scripts_path()
+        env_file = BUNDLE_DIR.parent / '.env'
+        if not path.exists() and env_file.exists():
+            m = re.search(r'^SAMBA_APP_DATA=(.+)$', env_file.read_text(encoding='utf-8'), re.M)
+            if m:
+                path = Path(m.group(1).strip().strip('"')) / 'site-scripts.json'
         try:
-            found = next(
-                (s for s in load_app_scripts(app_scripts_path()) if s.get('name') == script), None
-            )
+            found = next((s for s in load_app_scripts(path) if s.get('name') == script), None)
         except (OSError, ValueError):
             return False
         if not found:

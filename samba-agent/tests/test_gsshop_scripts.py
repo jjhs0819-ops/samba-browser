@@ -229,3 +229,13 @@ def test_스냅샷_바로접속_OFF_가_안_풀리면_바로구매_안_누른다
 def test_스냅샷_옵션_정확일치면_고르고_바로구매(tmp_path: Path) -> None:
     got = _run(tmp_path, 'gsshop_product_snapshot', _product_state(), {'sku': '113295', 'size': '블랙(BLK) / 100'})
     assert 32 in got['clicks'] and 20 in got['clicks']
+
+
+def test_GS결제진입은_결제창_없이_주문완료면_결제된_것으로_돌려준다():
+    # 실기 2026-11-17 80628B: GS Pay 가 결제창 없이 ordFsh.gs?ordNo= 로 바로 가 '결제창 못 엶'으로 멈췄지만 결제됨
+    from pathlib import Path
+
+    code = (Path(__file__).resolve().parents[1] / 'site-scripts' / 'checkout_enter_gsshop.js').read_text(encoding='utf-8')
+    assert 'paid_direct: true' in code
+    assert 't.id === tab && /ordFsh' in code  # 같은 주문서 탭이 완료로 바뀐 것만 — 남은 옛 완료 탭은 아니다
+    assert len(code) <= 8000

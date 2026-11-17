@@ -6,7 +6,7 @@ import pytest
 import respx
 
 from samba_agent.agents.base import AgentFailure
-from samba_agent.agents.contracts import Assignment, OrderRef
+from samba_agent.agents.contracts import AgentResult, Assignment, OrderRef
 from samba_agent.agents.payer import PayerAgent
 from samba_agent.agents.registry import Registry
 from samba_agent.bridge.client import BridgeClient
@@ -2085,3 +2085,24 @@ def test_네이버페이_슬라이드에서_카드까지_못_가면_결제하지
     with pytest.raises(AgentFailure) as e:
         _payer_agent(reg)._select_naverpay_card(a)
     assert e.value.fail_reason is FailReason.CARD_MISSING
+
+
+@respx.mock
+def test_결제창_없이_주문완료면_사람에게_넘기지_않고_성공_확인으로_간다(reg, monkeypatch):
+    # 실기 2026-11-17 GS샵 80628B: GS Pay 가 결제창 없이 주문완료로 가 '결제창 못 엶'으로 멈췄지만 결제됨
+    respx.post(f'{URL}/tool/run_script').mock(
+        return_value=page('{"ok": true, "paid_direct": true, "note": "결제창 없이 주문완료로 바로 감"}')
+    )
+    respx.post(f'{URL}/tool/progress').mock(return_value=page('ok'))
+    respx.post(f'{URL}/tool/wait').mock(return_value=page('ok'))
+    fill = respx.post(f'{URL}/tool/fill_secret')
+    seen = {}
+
+    def fake_confirm(self, a, card, paid_by='agent'):
+        seen['card'] = card
+        return AgentResult(status='ok', reason='결제 완료 확인')
+
+    monkeypatch.setattr(PayerAgent, '_confirm_paid', fake_confirm)
+    out = agent(reg)(assignment(reg, dry_run=False))
+    assert out.status == 'ok' and 'card' in seen
+    assert not fill.called

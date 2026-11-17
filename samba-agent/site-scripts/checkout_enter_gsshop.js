@@ -96,13 +96,16 @@ if (dry) return { ...R, ok: true, dry: true, order_button: idOf(pay), note: 'dry
 const before = new Set((await tabs.list()).map(t => t.id))
 await page.click(idOf(pay))
 const host = gs ? /stdpay\.kbstar\.com/ : /pay\.naver\.com|naver\.com/
-let popup = null, err = null
-for (let i = 0; i < 40 && !popup && !err; i++) {
+let popup = null, err = null, done = null
+// GS Pay 는 결제창 없이 바로 주문완료(ordFsh.gs?ordNo=)로 가기도 한다 — 결제된 것이라 실패로 넘기면 안 된다(실기 11-17 80628B)
+for (let i = 0; i < 40 && !popup && !err && !done; i++) {
   await sleep(300)
   const ls = await tabs.list()
   popup = ls.find(t => !before.has(t.id) && host.test(t.url || '')) || null
   err = ls.find(t => /ordCfmError\.gs/.test(t.url || '')) || null
+  done = ls.find(t => t.id === tab && /ordFsh\.gs\?[^#]*ordNo=\d/.test(t.url || '')) || null
 }
+if (done && !popup && !err) { await tabs.switch(done.id); return { ...R, ok: true, paid_direct: true, order_tab: done.id, note: '결제창 없이 주문완료로 바로 감' } }
 if (err) { await tabs.switch(err.id); const t = textOf(await tree()); return fail('결제 실패 확정(ordCfmError, 결제 안 됨): ' + ((t.match(/사유\s*:?\s*([^.]{0,80})/) || [])[1] || t.slice(0, 80)), { error: 'pay_failed' }) }
 if (!popup) return fail('no payment popup @ ' + String(await page.url()).replace(/^https?:\/\//, '').split('?')[0].slice(0, 60))
 await tabs.switch(popup.id)

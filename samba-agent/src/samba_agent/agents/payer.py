@@ -2308,6 +2308,11 @@ class PayerAgent(AgentBase):
                 enter_fail_reason(entered),
             )
 
+        if entered.get('paid_direct') and not a.dry_run:
+            # GS Pay 가 결제창 없이 바로 주문완료로 끝난 경우(실기 2026-11-17 80628B: '결제창 못 엶'으로 멈췄지만 결제됨)
+            self.step('payer: 결제창 없이 주문완료 — 바로 성공 확인')
+            return self._confirm_paid(a, card)
+
         if entered.get('points_only') and not a.dry_run:
             # 포인트로 전액 결제 — 결제하기 한 번에 주문이 끝나 결제창·비밀번호가 없다(ABC 포인트 최대 사용, 사용자 2026-09-25).
             # 이미 결제된 화면 검사를 거치면 방금 끝난 주문을 재진입으로 오판하므로 바로 성공 확인으로 간다
