@@ -200,3 +200,38 @@ def test_결과_앞의_페이지_대화상자_줄은_떼고_JSON_을_읽는다()
     # 알림 문구는 결과 객체에도 실린다 — 호출부가 사유(구매 한도 등)를 가를 수 있게
     assert out == {'options': [], 'cost': None, '_page_dialogs': ['옵션을 선택해주세요.']}
     assert [e.label for e in b.evidence] == ['페이지 알림']
+
+
+@respx.mock
+def test_run_script_시간초과면_앱_저장본을_다시_넣고_한_번_더_돌린다(tmp_path, monkeypatch):
+    # 실기 2026-11-17 GS샵 2026111780628B: 같은 이름으로 다시 저장하자 75초 초과가 풀렸다
+    (tmp_path / 'site-scripts.json').write_text(
+        json.dumps([{'name': 'gs_snap', 'host': 'gsshop.com', 'description': 'd', 'params': ['sku'], 'code': 'return {}'}]),
+        encoding='utf-8',
+    )
+    monkeypatch.setenv('SAMBA_APP_DATA', str(tmp_path))
+    answers = iter(
+        [
+            httpx.Response(200, json={'ok': True, 'result': 'Error: timed out after 75000 ms', 'steps': []}),
+            httpx.Response(200, json={'ok': True, 'result': '{"ok": true}', 'steps': []}),
+        ]
+    )
+    run = respx.post(f'{URL}/tool/run_script').mock(side_effect=lambda _r: next(answers))
+    save = respx.post(f'{URL}/tool/save_script').mock(
+        return_value=httpx.Response(200, json={'ok': True, 'result': 'updated: gs_snap', 'steps': []})
+    )
+    b = base(allowed=('run_script', 'save_script'))
+    assert b.json_tool('run_script', name='gs_snap', args='{}') == {'ok': True}
+    assert run.call_count == 2 and save.call_count == 1
+    sent = json.loads(save.calls[0].request.content)['args']
+    assert sent['name'] == 'gs_snap' and sent['code'] == 'return {}'
+
+
+@respx.mock
+def test_앱_저장본이_없으면_다시_돌리지_않고_실패한다(tmp_path, monkeypatch):
+    monkeypatch.setenv('SAMBA_APP_DATA', str(tmp_path))
+    respx.post(f'{URL}/tool/run_script').mock(
+        return_value=httpx.Response(200, json={'ok': True, 'result': 'Error: timed out after 75000 ms', 'steps': []})
+    )
+    with pytest.raises(AgentFailure):
+        base(allowed=('run_script', 'save_script')).json_tool('run_script', name='x', args='{}')

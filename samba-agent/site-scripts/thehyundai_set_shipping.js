@@ -12,7 +12,8 @@ const norm = s => String(s || '').replace(/[\s()·,-]/g, '')
 // 번호 뒤가 '번길'·'나길'이면 건물번호가 아니다 — '…로145번길'·'선유로9나길'을 '…로'+번호로 읽어 건물번호 옮기기를 건너뛰었다(실기 10-31, GS 11-16)
 const key = s => { const m = String(s || '').replace(/(로|길)\s+(\d+(?:번|[가-힣])?길)/g, '$1$2').match(/([가-힣A-Za-z0-9.]+(?:로|길))\s*(\d+(?:-\d+)?)(?!\d|-\d|(?:번|[가-힣])?길)/); return m ? m[1] + m[2] : '' }
 const fail = (note, x) => ({ ok: false, note, ...(x || {}) })
-const name = String(args.name || '').trim(), addr0 = String(args.address || '').trim(), det0 = String(args.address_detail || '').trim()
+// 받는사람에 괄호가 있으면('권수정(신남중)') 사이트가 안내 없이 저장을 막는다(실기 11-17 805F9F) — 괄호·기호는 띄어쓰기로
+const name = String(args.name || '').replace(/[()[\]{}<>]+/g, ' ').replace(/\s+/g, ' ').trim(), addr0 = String(args.address || '').trim(), det0 = String(args.address_detail || '').trim()
 // 주소에 건물번호가 없고 상세가 번호로 시작하면('…도척로' + '404-6, 101동…') 번호를 주소로 옮긴다(실기 10-29 356764)
 const n0 = key(addr0) ? null : det0.match(/^\s*(\d+(?:-\d+)?)\s*,?\s*/)
 const addr = n0 ? `${addr0} ${n0[1]}` : addr0, det = n0 ? (det0.slice(n0[0].length).trim() || n0[1]) : det0 // 상세가 번호뿐이면 비워지면 저장이 안 돼 폼이 안 닫힌다(실기 11-11 6F4378 '연정길'+'5-5') — 번호를 상세에도 둔다

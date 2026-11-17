@@ -44,6 +44,8 @@ def _repair_lock(name: str) -> threading.Lock:
 
 # 앱 run_script 가 그 이름의 스크립트가 없을 때 돌려주는 문구
 _MISSING_SCRIPT = 'no saved script named'
+# 앱 샌드박스 시간 초과 문구(run_script 75초) — 이때 앱 저장본을 다시 넣고 한 번 더 돌린다
+_SCRIPT_TIMEOUT = 'timed out after'
 # 이 사유의 실패는 스크립트를 고쳐도 소용없다 — 수리하지 않고 그대로 던진다
 _NO_REPAIR_REASONS = frozenset(
     {
@@ -138,6 +140,12 @@ class AgentBase:
         """
         raw = self.tool(name, **args)
         body, dialogs = split_page_dialogs(raw)
+        # 실기 2026-11-17 GS샵 2026111780628B: 수량 2개 스냅샷이 앱 이름으로는 매번 75초 시간초과, 같은 코드를
+        # 다른 이름으로 저장하면 13초 통과 — 같은 이름으로 다시 저장(save_script)하자 바로 정상. 앱이 들고 있던
+        # 사본이 꼬인 것이라, 시간 초과면 앱 파일의 현재 코드를 그대로 다시 넣고 한 번만 더 돌린다(코드는 안 바꾼다)
+        if name == 'run_script' and _SCRIPT_TIMEOUT in body and self._resave_script(str(args.get('name') or '')):
+            raw = self.tool(name, **args)
+            body, dialogs = split_page_dialogs(raw)
         for d in dialogs:
             self.note('페이지 알림', mask_text(d)[:120])
         try:
@@ -155,6 +163,34 @@ class AgentBase:
             # 검증·호출부가 사이트 알림(예: 무신사 '최대 구매수량을 이미 구매') 으로 실패 사유를 가를 수 있게 싣는다
             parsed[PAGE_DIALOGS_KEY] = dialogs
         return parsed
+
+    def _resave_script(self, script: str) -> bool:
+        """앱 저장 파일의 현재 코드로 같은 이름을 다시 저장한다(내용 그대로). 다시 넣었으면 True."""
+        from samba_agent.ops.site_scripts import app_scripts_path, load_app_scripts
+
+        try:
+            found = next(
+                (s for s in load_app_scripts(app_scripts_path()) if s.get('name') == script), None
+            )
+        except (OSError, ValueError):
+            return False
+        if not found:
+            return False
+        params = found.get('params')
+        try:
+            self.tool(
+                'save_script',
+                name=script,
+                host=str(found.get('host') or ''),
+                description=str(found.get('description') or script)[:240],
+                params=[str(p) for p in params] if isinstance(params, list) else [],
+                code=str(found['code']),
+            )
+        except AgentFailure as e:
+            log.warning('시간 초과 스크립트 다시 저장 실패: %s %s', script, e.reason[:80])
+            return False
+        self.note('스크립트 재적재', f'{script}: 75초 시간 초과 — 앱 저장본을 다시 넣고 한 번 더 실행')
+        return True
 
     # ---- 저장 스크립트 자가 수리(사용자 2026-09-24) ----
     # 배선은 factory 가 한다. repairer 가 None 이면 예전처럼 실패·결과를 그대로 돌려준다
