@@ -52,6 +52,8 @@ items.push({ id, label: nz(raw.replace(TAIL, '')), so: /품절(?!\s?임박)|재�
 }
 return { items, ok: items.length > 0 && items.every(x=>x.label) }
 }
+// 다 그려질 때까지(앞 2개만 읽혀 멈춤 7E1060)
+async function readStable(){let d=await readDD();for(let i=0;i<4;i++){await sleep(700);const e=await readDD();if(e.ok&&e.items.length===d.items.length)return e;if(e.items.length>d.items.length)d=e}return d}
 const pickers = t=>[...t.matchAll(/^\[\d+\] textbox "([^"]*)".*\n\[(\d+)\] button "선택 목록 (?:열기|닫기)"/gm)].map(m=>({ name: m[1], btn: +m[2] })).filter((p, i, a)=>a.findIndex(q=>q.btn == p.btn) == i)
 
 const before = new Set((await tabs.list()).map(t=>t.id))
@@ -81,8 +83,8 @@ for (let lv = 0; lv < n; lv++) {
 const cur = boxes[lv]
 await page.click(cur.btn)
 await safe(()=>page.waitFor(/도착|발송|품절|재입고|남음/, 3000))
-let dd = await readDD()
-if (!dd.ok) { await sleep(500); dd = await readDD() }
+let dd = await readStable()
+if (!dd.ok) { await sleep(500); dd = await readStable() }
 if (!dd.ok) { await closeP(); return done(`option list ${cur.name} 읽지 못함`) }
 const last = lv === n - 1, av = dd.items.filter(x=>!x.so)
 if (last && !spent) O.options = dd.items.map(x=>x.so ? x.label + ' (품절)' : x.label)
