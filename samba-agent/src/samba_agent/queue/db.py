@@ -247,16 +247,28 @@ class JobQueue:
                 return self._job(winner), False
             return self._job(self._by_id(int(cur.lastrowid))), True
 
-    def claim(self) -> Job | None:
-        """queued 1건을 running 으로. 이미 도는 게 있으면 None."""
+    def claim(self, skip_sources: tuple[str, ...] = ()) -> Job | None:
+        """queued 1건을 running 으로. 이미 도는 게 있으면 None.
+
+        skip_sources 의 소싱처 작업은 이번엔 집지 않고 queued 로 둔다(대소문자 무시) — 예: GS샵 자정 전후 결제 보류 시간.
+        """
         with self._immediate():
             running = self._db.execute(
                 "SELECT 1 FROM jobs WHERE state='running' LIMIT 1"
             ).fetchone()
             if running is not None:
                 return None
+            skip = [x.lower() for x in skip_sources]
+            marks = ','.join('?' * len(skip))
             row = self._db.execute(
-                "SELECT * FROM jobs WHERE state='queued' ORDER BY id LIMIT 1"
+                "SELECT * FROM jobs WHERE state='queued'"
+                + (
+                    f" AND lower(coalesce(json_extract(options, '$.source'), '')) NOT IN ({marks})"
+                    if skip
+                    else ''
+                )
+                + ' ORDER BY id LIMIT 1',
+                skip,
             ).fetchone()
             if row is None:
                 return None

@@ -2548,6 +2548,8 @@ class BuyerAgent(AgentBase):
                 'needs_human',
                 mask_text(
                     f'판매자가 {source.required_seller} 이(가) 아니다(읽은 판매자: {str(snap.get("seller") or "-")[:40]}) — 사지 않는다'
+                    # 판매자를 아예 못 읽은 경우는 대개 판매종료 상품('상품정보가 없습니다')이었다(실기 2026-11-18 811B52)
+                    + ('' if snap.get('seller') else ' · 판매자를 못 읽음 — 상품 판매종료(상품정보 없음) 가능성 큼')
                 ),
                 FailReason.UNKNOWN,
             )

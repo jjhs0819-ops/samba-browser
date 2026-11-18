@@ -10,6 +10,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta, timezone
 
 from samba_agent.agents.contracts import OrderRef
 from samba_agent.failures import FailReason
@@ -169,7 +170,7 @@ class Worker:
     def _tick(self) -> Job | None:
         if self.d.ready is not None and not self.d.ready():
             return None
-        job = self.d.queue.claim()
+        job = self.d.queue.claim(skip_sources=hold_sources_now())
         if job is None:
             return None
         version = self.d.version()
@@ -634,6 +635,21 @@ class Worker:
                 if flagged:
                     self.d.report(job, f'{job.order_no} {flagged}')
         return self.d.queue.get_by_id(job.id)  # type: ignore[return-value]
+
+
+# GS샵은 23:50~00:10 카드 즉시할인 날짜 경계라 결제 진입 스크립트가 보류한다. 정각 접수(00:00)가 늘 이 시간에 걸려
+# '확인 필요'로 멈췄다(실기 2026-11-18 2026111781BF1A) — 그 시간엔 GS샵 작업을 집지 않고 기다렸다 00:12 뒤에 돌린다.
+# 구매 단계(스냅샷·견적)가 몇 분 걸리므로 23:45 부터 막는다
+GS_DATE_EDGE_HOLD = ((23 * 60 + 45, 24 * 60), (0, 12))
+
+
+def hold_sources_now(now: datetime | None = None) -> tuple[str, ...]:
+    """지금(한국 시각) 집지 말아야 할 소싱처."""
+    kst = (now or datetime.now(UTC)).astimezone(timezone(timedelta(hours=9)))
+    hm = kst.hour * 60 + kst.minute
+    if any(a <= hm < b for a, b in GS_DATE_EDGE_HOLD):
+        return ('GSShop',)
+    return ()
 
 
 def _export_alert(out: dict) -> str | None:
