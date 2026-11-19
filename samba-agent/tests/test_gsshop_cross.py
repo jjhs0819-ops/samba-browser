@@ -18,6 +18,7 @@ from samba_agent.agents.cross import (
     color_groups,
     cross_beats,
     cross_option_ok,
+    prefer_color,
     rank_quotes,
     size_tokens,
     style_base,
@@ -212,6 +213,17 @@ def test_색_묶음과_사이즈_토큰() -> None:
     assert size_tokens('095(M)') == ({'95'}, {'M'})
 
 
+def test_주문_색과_같은_후보를_앞으로() -> None:
+    cands: list[dict[str, object]] = [
+        {'name': '다레플레어 백팩_Beige'},
+        {'name': '다레플레어 백팩_Navy'},
+        {'name': '다레플레어 백팩_Black'},
+    ]
+    assert prefer_color(cands, '블랙(Z1)')[0]['name'] == '다레플레어 백팩_Black'
+    assert prefer_color(cands, 'FREE') == cands  # 주문에 색이 없으면 그대로
+    assert [c['name'] for c in prefer_color(cands, '브라운(5E)')] == [c['name'] for c in cands]
+
+
 def test_넘어가는_문턱은_500원_그리고_1퍼센트() -> None:
     assert cross_beats(100000, 99000, 500, 1.0)  # 1,000원·1%
     assert not cross_beats(100000, 99500, 500, 1.0)  # 500원이지만 0.5%
@@ -232,8 +244,9 @@ def test_넘어가는_문턱은_500원_그리고_1퍼센트() -> None:
 def test_GS샵_행은_더현대_롯데온_단방향_비교만_으로_시작한다() -> None:
     srcs = default_sources()
     gs = srcs.by_id('GSShop')
-    assert gs is not None and gs.cross_partners == ['TheHyundai', 'LOTTEON'] and gs.multi_cross
-    assert gs.cross_mode == 'compare_only'
+    assert gs is not None and gs.multi_cross
+    assert gs.cross_partners == ['TheHyundai', 'LOTTEON', 'MUSINSA']  # 2026-11-19 무신사 추가
+    assert gs.cross_mode == 'buy'  # 2026-11-16 사용자: 완전 자동
     assert (gs.cross_min_gap_won, gs.cross_min_gap_pct) == (500, 1.0)
     assert gs.order_detail_link('3483083498') == (
         'https://www.gsshop.com/ord/dlvcursta/popup/ordDtl.gs?ordNo=3483083498&ecOrdTypCd=S'
@@ -263,7 +276,11 @@ def test_짝이_여럿이면_목록_순서로_잇고_sibling_은_첫_짝(
     )  # type: ignore[arg-type,return-value]
     gs = agents['buyer.gsshop']
     assert isinstance(gs, BuyerAgent) and gs.siblings is not None
-    assert [s.spec.name for s in gs.siblings] == ['buyer.thehyundai', 'buyer.lotteon']
+    assert [s.spec.name for s in gs.siblings] == [
+        'buyer.thehyundai',
+        'buyer.lotteon',
+        'buyer.musinsa',
+    ]
     assert gs.sibling is gs.siblings[0]
     # 무신사 ↔ 29CM · SSG ↔ H몰 회귀 없음
     assert agents['buyer.cm29'].sibling.spec.name == 'buyer.musinsa'  # type: ignore[attr-defined]
@@ -272,7 +289,7 @@ def test_짝이_여럿이면_목록_순서로_잇고_sibling_은_첫_짝(
 
 def test_찾기_스크립트_2종은_계약과_제약을_지킨다() -> None:
     index = {x['name']: x for x in json.loads((SCRIPTS / 'index.json').read_text(encoding='utf-8'))}
-    for name in ('thehyundai_find_product', 'lotteon_find_product'):
+    for name in ('thehyundai_find_product', 'lotteon_find_product', 'musinsa_find_product'):
         code = (SCRIPTS / f'{name}.js').read_text(encoding='utf-8')
         assert len(code) <= 8000
         assert not __import__('re').search(r'(?<![\w.])\d{7,}(?![\w])', code)
@@ -282,6 +299,12 @@ def test_찾기_스크립트_2종은_계약과_제약을_지킨다() -> None:
         meta = index[name]
         assert len(meta['description']) <= 240
         assert set(meta['params']) >= {'query', 'keys', 'brand'}
+    mu = (SCRIPTS / 'musinsa_find_product.js').read_text(encoding='utf-8')
+    # 무신사는 상품명에 품번이 없다 — goods-detail styleNo 로 대조, 품절·앱/오프라인 전용·래플은 뺀다
+    assert 'styleNo' in mu and all(
+        k in mu for k in ('isOutOfStock', 'isAppGoods', 'isOfflineGoods', 'isRaffle')
+    )
+    assert 'source_url' in mu  # 29CM → 무신사 예전 모드 유지
     assert 'cpCode=le' in (SCRIPTS / 'lotteon_find_product.js').read_text(
         encoding='utf-8'
     )  # 롯데백화점만

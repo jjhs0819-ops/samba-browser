@@ -113,7 +113,9 @@ def size_tokens(text: str | None) -> tuple[set[str], set[str]]:
     t = _drop_color_codes(text or '')
     nums = {
         str(int(n))
-        for n in re.findall(r'(?<![\dA-Za-z])(\d{2,3})(?:\s*cm)?(?![\dA-Za-z])', t, flags=re.IGNORECASE)
+        for n in re.findall(
+            r'(?<![\dA-Za-z])(\d{2,3})(?:\s*cm)?(?![\dA-Za-z])', t, flags=re.IGNORECASE
+        )
     }
     nums |= {str(int(n)) for n in re.findall(r'(?<![\dA-Za-z])(\d{2,3})cm', t, flags=re.IGNORECASE)}
     letters = {
@@ -191,3 +193,15 @@ def cross_beats(own: float, other: float, min_won: float, min_pct: float) -> boo
 def rank_quotes(quotes: Iterable[tuple[str, float]]) -> list[tuple[str, float]]:
     """(소싱처, 원가) 를 원가 오름차순으로. 같으면 넣은 순서(교차 짝 목록 순서) — 안정 정렬."""
     return sorted([(s, c) for s, c in quotes if c > 0], key=lambda x: x[1])
+
+
+def prefer_color(
+    cands: list[dict[str, object]], order_option: str | None
+) -> list[dict[str, object]]:
+    """주문 옵션 색과 상품명 색이 같은 후보를 앞으로(안정 정렬) — 색마다 상품이 따로인 사이트(무신사 '…_Black')에서
+    견적 3곳 안에 맞는 색이 들게 한다(2026-11-19). 주문 옵션에 색이 없으면 그대로.
+    """
+    want = color_groups(order_option)
+    if not want:
+        return list(cands)
+    return sorted(cands, key=lambda c: 0 if color_groups(str(c.get('name') or '')) == want else 1)

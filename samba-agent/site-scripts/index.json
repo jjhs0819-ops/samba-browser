@@ -895,8 +895,15 @@
   {
     "name": "musinsa_find_product",
     "host": "",
-    "description": "source_url(다른 쇼핑몰 상품 페이지)을 열어 브랜드·품번(모델코드)·상품명을 읽고 www.musinsa.com 검색에서 같은 상품(품번 일치 우선, 없으면 브랜드+상품명 일치)을 찾아 {found, product_url, name, model} 을 돌려준다. 같은 상품이 없으면 found:false. 다른 상품을 같은 것으로 치지 않는다. 결제·장바구니는 누르지 않는다.",
-    "params": []
+    "description": "교차 견적: {query,keys,brand} 면 품번으로 무신사 검색 후 goods-detail styleNo(품번+색코드)·브랜드 일치·판매중 상품만 판매가 싼 순서로. keys 없으면 source_url 상품을 무신사에서 찾는 예전 모드. 결제·장바구니 없음",
+    "params": [
+      "query",
+      "keys",
+      "brand",
+      "option",
+      "profile",
+      "source_url"
+    ]
   },
   {
     "name": "musinsa_normal_price",

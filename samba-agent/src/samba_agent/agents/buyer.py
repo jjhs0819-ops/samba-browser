@@ -24,7 +24,13 @@ from samba_agent.agents.base import (
     split_page_dialogs,
 )
 from samba_agent.agents.contracts import AgentResult, Assignment, OrderRef
-from samba_agent.agents.cross import alnum_key, cross_beats, cross_option_ok, style_base
+from samba_agent.agents.cross import (
+    alnum_key,
+    cross_beats,
+    cross_option_ok,
+    prefer_color,
+    style_base,
+)
 from samba_agent.agents.registry import AgentSpec
 from samba_agent.failures import FailReason
 from samba_agent.ops.masking import mask_text
@@ -4054,7 +4060,7 @@ class BuyerAgent(AgentBase):
         if isinstance(found, str):
             return found
         reason = '후보 없음'
-        for cand in found[:3]:
+        for cand in prefer_color(found, a.order.option)[:3]:
             url = str(cand.get('product_url'))
             order2 = a.order.model_copy(
                 update={'product_url': url, 'sku': url, 'source': sib_src.id, 'account': None}
