@@ -15,7 +15,7 @@ sources:
     normal_price: true  # 2026-09-24 musinsa_normal_price(정가 → 직배/까대기 판정)
     payment_quotes: true  # 2026-09-23 musinsa_payment_quotes
     label: 무신사
-    home: https://www.musinsa.com/
+    home: https://www.musinsa.com/mypage
     login_host: musinsa.com
     shipping_confirm: true
     customer_phone: true  # 2026-10-09 사용자: 무신사 배송 연락처는 고객 번호(안심번호 050X 면 업무폰)
