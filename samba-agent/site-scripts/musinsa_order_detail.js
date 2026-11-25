@@ -1,11 +1,11 @@
 // 무신사 주문 상세(2026-09-26 재작성): 계정 profile 로 주문 상세를 새 탭에서 열어 source_order_no 주문의 결제 값을 읽고 탭을 닫는다. 주문을 바꾸지 않는다.
 // 원가 = paid × 카드 청구할인 − reward + points_used. '적립금 사용'은 보유 적립금 + 선할인 합계라 펼쳐서 보유분만 쓴다
 // (선할인은 결제액을 이미 깎고 구매 적립도 없앤다 — 되더하지 않는다, 사용자 2026-09-25). reward 는 후기 적립 제외, 하위 항목(기본·프로모션) 중복 제외.
-// 반환 {source_order_no, status, paid, points_used, points_total, points_box, prepay_points, reward, card, note}
+// 반환 {source_order_no, status, paid(즉시할인 뺀 실결제액), points_used, points_total, points_box, prepay_points, reward, card, instant_discount, note}
 const nz = s => String(s || '').replace(/\s+/g, ' ').trim()
 const num = s => parseInt(String(s || '').replace(/[^\d]/g, ''), 10) || 0
 const no = nz(args.source_order_no || args.orderNo)
-const R = { source_order_no: no || null, status: '', paid: 0, points_used: 0, points_total: 0, points_box: null, prepay_points: null, reward: 0, card: '', note: null }
+const R = { source_order_no: no || null, status: '', paid: 0, points_used: 0, points_total: 0, points_box: null, prepay_points: null, reward: 0, card: '', instant_discount: 0, note: null }
 if (!/^\d{10,}$/.test(no)) return { ...R, note: 'no order number' }
 const get = async o => { for (let i = 0; i < 6; i++) { try { return (await page.get(o)).tree } catch (e) { await sleep(600) } } return '' }
 const text = async () => nz((await get({})).split('PAGE TEXT:')[1])
@@ -31,7 +31,12 @@ if (!good(t)) { await closeAll(); return { ...R, note: 'order detail not found f
 // 상태: '주문 상품 N개' 바로 뒤
 R.status = ((t.match(/주문 상품 \d+개\s*(결제 완료|입금 대기|상품 준비 중|배송 준비 중|배송 중|배송 완료|구매 확정|취소 요청|취소 완료|반품 요청|반품 완료|교환 요청|교환 완료|환불 완료|[가-힣]{2,4} ?(?:완료|대기|중|확정))/) || [])[1] || '')
 const pay = t.slice(t.indexOf('결제 정보'))
-R.paid = num((pay.match(/결제 금액\s*(?:\d+%\s*)?([\d,]+)\s*원/) || [])[1])
+// 카드 즉시할인이 붙으면 '결제 금액' 바로 아래 '즉시 할인가'가 실제 카드 결제액이다(실기 2026-11-25: 82,810 → 79,810).
+// 바로 붙은 것만 읽는다 — 아래쪽 추천 상품 문구를 결제액으로 읽지 않게
+const am = pay.match(/결제 금액\s*(?:\d+%\s*)?([\d,]+)\s*원(?:\s*즉시 할인가\s*([\d,]+)\s*원)?/) || []
+R.paid = num(am[1])
+const ip = num(am[2])
+if (ip > 0 && ip < R.paid) { R.instant_discount = R.paid - ip; R.paid = ip }
 
 // 적립금: '적립금 사용 -N원'을 눌러 펼치면 '보유 적립금 사용 -X원'·'적립금 선할인 -Y원'
 const pm = pay.match(/적립금 사용\s*-\s?([\d,]+)\s*원/)
