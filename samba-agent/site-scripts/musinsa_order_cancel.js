@@ -1,11 +1,13 @@
-// 무신사 주문취소(2026-10-28 실측: 결제 완료 화면의 버튼 "주문 취소" · 배송중 · 배송 완료(3상품) · 취소 완료).
-// 확인창·사유 화면 문구 미확인 — 누른 뒤 화면을 다시 읽어 after_state 로만 성공을 판정한다.
+// 무신사 주문취소(2026-10-28 실측: 결제 완료 "주문 취소" · 배송중 · 배송 완료(3상품) · 취소 완료).
+// 2026-11-26 실측: 상품 준비 중 "취소 요청" → 사유 라디오 → "취소 요청하기 (1개)" → 확인창 "주문 취소 요청하기" → 상세 '판매자 확인 후 처리 예정'. 성공은 되읽은 after_state 로만.
 // 인자 {source_order_no, profile, mode:'check'|'cancel', reason_text} · 반환 {source_order_no, login, found, items, state, buttons, clicked, after_state, note}
 // mode=check 는 절대 누르지 않는다. mode=cancel 은 VERIFIED·login·found·items==1·state==cancellable·buttons==1 일 때만 1번 누른다.
 // 판정 규칙(RULES·CONFIRM·VERIFIED)은 samba_agent/ops/cancel_screen.py 의 SITE_RULES·SITE_CONFIRM·SITE_VERIFIED 와 같은 값 — 드리프트 테스트가 비교한다.
 // 앱은 자동화(full) 모드에서 페이지의 confirm() 을 자동 '예' 한다(src/main/browser/dialogs.ts) — 첫 클릭이 전체 가드 뒤라 사이트 확인창과 같은 뜻으로 본다(리뷰 1차 판정).
-const RULES = {"segment": ["주문 상품 \\d+개", "결제 정보"], "items": "주문 상품 (\\d+)개", "buttons": ["주문 취소"], "shipped": ["배송 완료", "배송중", "배송 중", "배송 준비 중", "상품 준비 중", "구매 확정", "반품", "교환", "환불 완료"], "already_cancelled": ["취소 완료"], "cancel_pending": ["취소 요청", "취소 접수"], "cancellable": ["결제 완료"]}
-const CONFIRM = ["취소 신청", "신청하기", "취소 요청"]
+const RULES = {"segment": ["주문 상품 \\d+개", "결제 정보"], "items": "주문 상품 (\\d+)개", "buttons": ["주문 취소", "취소 요청"], "shipped": ["배송 완료", "배송중", "배송 중", "배송 준비 중", "구매 확정", "반품 요청", "반품 접수", "반품 완료", "교환 요청", "교환 접수", "교환 완료", "환불 완료"], "already_cancelled": ["취소 완료"], "cancel_pending": ["판매자 확인 후 처리", "취소 접수"], "cancellable": ["결제 완료", "상품 준비 중"]}
+const CONFIRM = ["취소 요청하기 (1개)", "취소하기 (1개)", "주문 취소하기 (1개)"]
+// 확인창('주문을 취소하시겠습니까?') 버튼 — 옆의 '취소'(창 닫기)는 넣지 않는다
+const MODAL = ["주문 취소 요청하기", "주문 취소하기", "확인"]
 const VERIFIED = true
 const nz = s => String(s || '').replace(/\s+/g, ' ').trim()
 const no = nz(args.source_order_no || args.orderNo).replace(/[^0-9A-Za-z]/g, '')
@@ -47,8 +49,9 @@ const labeled = async labels => { const seen = new Map(); for (const q of new Se
 const DED = ["공제", "취소 수수료", "위약금", "차감"]
 const dedCounts = s => DED.map(p => s.split(p).length - 1) // 정규식 아님 — 글자 그대로 센다(cancel_screen.deduction_counts 와 같다)
 const dedUp = (b0, b1) => { const a = dedCounts(b0), z = dedCounts(b1); return z.some((n, i) => n > a[i]) }
+const here = new RegExp('주문번호 ' + no + '|로그인')
 await open('https://www.musinsa.com/order/order-detail/' + no)
-try { await page.waitFor(/결제 정보|주문 상품|로그인/, 10000) } catch (e) {}
+try { await page.waitFor(here, 10000) } catch (e) {}
 await sleep(800)
 let t = await tree()
 const c = classify(t, await page.url())
@@ -66,7 +69,7 @@ const body0 = body(t)
 // 1) 취소 버튼 1개 클릭(여기까지가 전체 가드)
 await page.click(firstBtns[0].id)
 R.clicked = true
-try { await page.waitFor(/취소|사유/, 8000) } catch (e) {}
+try { await page.waitFor(/사유/, 8000) } catch (e) {}
 await sleep(1200)
 t = await tree()
 const isNew = e => !pre.has(e.id)
@@ -79,7 +82,7 @@ else {
   const found = await labeled(variants)
   const sel = found.find(e => e.role === 'select')
   if (sel) { for (const v of variants) { try { await page.select(sel.id, v); steps.push('사유 ' + v); break } catch (e) {} } }
-  else { for (const opt of found) if (/^(radio|option|clickable|button|label)$/.test(opt.role) && variants.includes(opt.t) && isNew(opt)) { await page.click(opt.id); steps.push('사유 ' + opt.t); break } }
+  else { for (const opt of found) if (/^(radio|option|clickable|button|label)$/.test(opt.role) && variants.some(v => opt.t === v || opt.t.startsWith(v + ' (')) && isNew(opt)) { await page.click(opt.id); steps.push('사유 ' + opt.t); break } }
   await sleep(600); t = await tree()
   if (dedUp(body0, body(t))) steps.push('공제 금액 표시 — 사람 확인')
   else {
@@ -87,16 +90,17 @@ else {
     const fin = await newExact(CONFIRM)
     if (fin.length === 1) {
       await page.click(fin[0].id); steps.push('확인 ' + fin[0].t); await sleep(1500); t = await tree()
-      if (/하시겠습니까|할까요|하시겠어요/.test(body(t))) { const ok = await newExact(['확인']); if (ok.length === 1) { await page.click(ok[0].id); steps.push('확인창'); await sleep(1500) } }
+      if (/하시겠습니까|할까요|하시겠어요/.test(body(t))) { const ok = await newExact(MODAL); if (ok.length === 1) { await page.click(ok[0].id); steps.push('확인창'); await sleep(1500) } }
     } else steps.push('확인 버튼 후보 ' + fin.length + '개 — 안 누름')
   }
 }
 // 4) 상세를 다시 읽어 after_state
 for (const id of opened.splice(0)) { try { await tabs.close(id) } catch (e) {} }
 await open('https://www.musinsa.com/order/order-detail/' + no)
-try { await page.waitFor(/결제 정보|주문 상품|로그인/, 8000) } catch (e) {}
+try { await page.waitFor(here, 8000) } catch (e) {}
 await sleep(800)
-const c2 = classify(await tree(), await page.url())
+let c2 = classify(await tree(), await page.url())
+for (let i = 0; i < 6 && c2.state === c.state; i++) { await sleep(1500); c2 = classify(await tree(), await page.url()) }
 R.after_state = c2.state
 R.note = steps.join(' > ') + ' | 후: ' + noteOf(c2)
 return done(R)

@@ -1,0 +1,159 @@
+URL: https://www.musinsa.com/order/order-detail/202611252127200001
+TITLE: 무신사
+
+NOTE: ids are stable across snapshots on this page.
+INTERACTIVE ELEMENTS:
+[1] link "카테고리 메뉴 열기" href=https://www.musinsa.com/menu/category
+[2] clickable
+[3] link "MUSINSA 페이지로 이동" href=https://www.musinsa.com/main/musinsa
+[4] link "BEAUTY 페이지로 이동" href=https://www.musinsa.com/main/beauty
+[5] link "SPORTS 페이지로 이동" href=https://www.musinsa.com/main/player
+[6] link "OUTLET 페이지로 이동" href=https://www.musinsa.com/main/outlet
+[7] link "BOUTIQUE 페이지로 이동" href=https://www.musinsa.com/main/boutique
+[8] link "KICKS 페이지로 이동" href=https://www.musinsa.com/main/sneaker
+[9] link "KIDS 페이지로 이동" href=https://www.musinsa.com/main/kids
+[10] link "USED 페이지로 이동" href=https://www.musinsa.com/main/used
+[11] link "스냅 페이지로 이동" href=https://www.musinsa.com/snap
+[12] button "검색 레이어 열기"
+[13] link "좋아요 페이지로 이동" href=https://www.musinsa.com/like/goods
+[14] link "마이 페이지로 이동" href=https://www.musinsa.com/mypage
+[15] link "장바구니 페이지로 이동" href=https://www.musinsa.com/order/cart
+[16] clickable "96"
+[17] link "로그아웃" href=https://www.musinsa.com/auth/logout?referer=https%3A%2F%2Fwww.musinsa.com%2Forder%2Forder-detail%2F202611252127200001
+[18] clickable "로그아웃"
+[19] link href=https://www.musinsa.com/products/7318805
+[20] clickable
+[21] link "살로몬" href=https://www.musinsa.com/brand/salomon
+[22] button "판매자 정보"
+[23] clickable "판매자 정보"
+[24] link "옵티멀 쿼드 다운 자켓 W_LD0400800" href=https://www.musinsa.com/products/7318805
+[25] button "취소 상세"
+[26] clickable "취소 상세"
+[27] button "영수증"
+[28] clickable "영수증"
+[29] button "거래명세서"
+[30] clickable "거래명세서"
+[31] clickable "-48,400원"
+[32] clickable "-53,760원"
+[33] button
+[34] clickable
+[35] button "광고"
+[36] clickable "광고"
+[37] link "상품 상세로 이동" href=/products/7455545
+[38] clickable
+[39] button "좋아요 버튼"
+[40] clickable
+[41] link "룰루레몬 샵으로 이동"
+[42] link "올웨이즈 다운 푸퍼 재킷  OVBR 상품상세로 이동" href=/products/7455545
+[43] clickable "올웨이즈 다운 푸퍼 재킷 OVBR"
+[44] link "상품 상세로 이동" href=/products/7380484
+[45] clickable
+[46] button "좋아요 버튼"
+[47] clickable
+[48] link "룰루레몬 샵으로 이동"
+[49] link "다운 포 잇 올 캐주얼 재킷 상품상세로 이동" href=/products/7380484
+[50] clickable "다운 포 잇 올 캐주얼 재킷"
+[51] link "상품 상세로 이동" href=/products/5582827
+[52] clickable
+[53] button "좋아요 버튼"
+[54] clickable
+[55] link "왁 샵으로 이동"
+[56] link "Padded Bomber WMUAW25705GRD 상품상세로 이동" href=/products/5582827
+[57] clickable "Padded Bomber WMUAW25705GRD"
+[58] link "상품 상세로 이동" href=/products/5493888
+[59] clickable
+[60] button "좋아요 버튼"
+[61] clickable
+[62] link "데상트 샵으로 이동"
+[63] link "스노우스톰 경량 패딩 자켓 패턴 SQ321SPD97 상품상세로 이동" href=/products/5493888
+[64] clickable "스노우스톰 경량 패딩 자켓 패턴 SQ321SPD97"
+[65] link "상품 상세로 이동" href=/products/7160396
+[66] clickable
+[67] button "좋아요 버튼"
+[68] clickable
+[69] link "겐조 샵으로 이동"
+[70] link "남성 위브 라이트 웨이트 자켓_K256AMDW02BEX 상품상세로 이동" href=/products/7160396
+[71] clickable "남성 위브 라이트 웨이트 자켓_K256AMDW02BEX"
+[72] link "상품 상세로 이동" href=/products/5255614
+[73] clickable
+[74] button "좋아요 버튼"
+[75] clickable
+[76] link "셀인샷 샵으로 이동"
+[77] link "보툴샷 700 30ml x 2개 / 슬로우에이징 탄력 세럼 상품상세로 이동" href=/products/5255614
+[78] clickable "보툴샷 700 30ml x 2개 / 슬로우에이징 탄력 세럼"
+[79] link "상품 상세로 이동" href=/products/4527460
+[80] clickable
+[81] button "좋아요 버튼"
+[82] clickable
+[83] link "무센트 샵으로 이동"
+[84] link "헤프 하이넥 시그니처 웰론 패딩 남녀공용 (6컬러) 상품상세로 이동" href=/products/4527460
+[85] clickable "헤프 하이넥 시그니처 웰론 패딩 남녀공용 (6컬러)"
+[86] link "상품 상세로 이동" href=/products/7586132
+[87] clickable
+[88] button "좋아요 버튼"
+[89] clickable
+[90] link "노스페이스 샵으로 이동"
+[91] link "NJ3NS54K 데이드라이브 EX 온볼 패딩 자켓 GRAYISH BLUE 상품상세로 이동" href=/products/7586132
+[92] clickable "NJ3NS54K 데이드라이브 EX 온볼 패딩 자켓 GRAYISH BLUE"
+[93] link "상품 상세로 이동" href=/products/7113726
+[94] clickable
+[95] button "좋아요 버튼"
+[96] clickable
+[97] link "데상트 샵으로 이동"
+[98] link "남성 신슐레이트 패딩 자켓 SQ421XPDO1 상품상세로 이동" href=/products/7113726
+[99] clickable "남성 신슐레이트 패딩 자켓 SQ421XPDO1"
+[100] link "상품 상세로 이동" href=/products/7533142
+[101] clickable
+[102] button "좋아요 버튼"
+[103] clickable
+[104] link "프레드페리 샵으로 이동"
+[105] link "[Sport] 패디드 패치 포켓 파카 - 필드그린 AFPM2G33312-638 상품상세로 이동" href=/products/7533142
+[106] clickable "[Sport] 패디드 패치 포켓 파카 - 필드그린 AFPM2G33312-638"
+[107] link "상품 상세로 이동" href=/products/4962790
+[108] clickable
+[109] button "좋아요 버튼"
+[110] clickable
+[111] link "서티파이드 샵으로 이동"
+[112] link "[CRTFD] PE BAJA HOODIE - GREY 상품상세로 이동" href=/products/4962790
+[113] clickable "[CRTFD] PE BAJA HOODIE - GREY"
+[114] link "상품 상세로 이동" href=/products/7302236
+[115] clickable
+[116] button "좋아요 버튼"
+[117] clickable
+[118] link "스노우피크 어패럴 샵으로 이동"
+[119] link "클랜드 워싱 경량 다운 자켓 (S26WUDDJ94) Charcoal 상품상세로 이동" href=/products/7302236
+[120] clickable "클랜드 워싱 경량 다운 자켓 (S26WUDDJ94) Charcoal"
+[121] link "상품 상세로 이동" href=/products/7472151
+[122] clickable
+[123] button "좋아요 버튼"
+[124] clickable
+[125] link "세르지오 타키니 샵으로 이동"
+[126] link "M 신슐레이트 경량 패딩 (D.Burgundy) 상품상세로 이동" href=/products/7472151
+[127] clickable "M 신슐레이트 경량 패딩 (D.Burgundy)"
+[128] link "상품 상세로 이동" href=/products/4483648
+[129] clickable
+[130] button "좋아요 버튼"
+[131] clickable
+[132] link "블루썬플라워 샵으로 이동"
+[133] link "라쿤 트리밍 봄버 패딩 점퍼 상품상세로 이동" href=/products/4483648
+[134] clickable "라쿤 트리밍 봄버 패딩 점퍼"
+[135] link "상품 상세로 이동" href=/products/5874610
+[136] clickable
+[137] button "좋아요 버튼"
+[138] clickable
+[139] link "데상트 샵으로 이동"
+[140] link "듀얼리스 스톰 플리스 신슐레이트 패딩 자켓 카키 SR121DPD12 상품상세로 이동" href=/products/5874610
+[141] clickable "듀얼리스 스톰 플리스 신슐레이트 패딩 자켓 카키 SR121DPD12"
+[142] link "상품 상세로 이동" href=/products/5665429
+[143] clickable
+[144] button "좋아요 버튼"
+[145] clickable
+[146] link "송지오 샵으로 이동"
+[147] link "송지오옴므 바이어스 볼륨 푸퍼 점퍼 블랙 SH6JP600BK 상품상세로 이동" href=/products/5665429
+[148] clickable "송지오옴므 바이어스 볼륨 푸퍼 점퍼 블랙 SH6JP600BK"
+[149] link "상품 상세로 이동" href=/products/7157939
+[150] clickable
+… 238 more elements not listed. Call find_elements with the text you are looking for to get their ids.
+
+PAGE TEXT:
+MUSINSA BEAUTY SPORTS OUTLET BOUTIQUE KICKS KIDS USED SNAP 검색 좋아요 마이 장바구니 96 로그아웃 무신사 주문 상세 26.11.25(수) 주문번호 202611252127200001 [가림] 주문 상품 1개 취소 요청 판매자 확인 후 처리 예정 살로몬 판매자 정보 옵티멀 쿼드 다운 자켓 W_LD0400800 S / 1개 447,840원 취소 상세 결제 정보 영수증 거래명세서 상품 금액 550,000원 할인 금액 -48,400원 적립금 사용 -53,760원 배송비 무료배송 결제 금액 19% 447,840원 즉시 할인가 432,840원 결제 수단 토스페이-신한은행 이번 주문으로 받은 혜택 총 할인 금액 102,160원 배송비 무료배송 후기 적립 최대 2,500원 받은 총 혜택 104,660원

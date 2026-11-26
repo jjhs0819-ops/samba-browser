@@ -34,6 +34,11 @@ CASES = [
     ('musinsa_shipped', 'musinsa', '202610271702330004', True, True, 1, 'shipped', 0),
     ('musinsa_cancelled', 'musinsa', '202610222201170001', True, True, 1, 'already_cancelled', 0),
     ('musinsa_multi', 'musinsa', '202610231522280001', True, True, 3, 'shipped', 0),
+    # 실기 2026-11-26: 상품 준비 중은 '취소 요청' 버튼으로 판매자에게 취소를 요청할 수 있다(발송 아님).
+    # 이 화면엔 '룰루레몬 상품은 교환이 제한됩니다' 안내가 있다 — 낱말 '교환'만으로 발송 판정하지 않는다
+    ('musinsa_preparing', 'musinsa', '202611252204370014', True, True, 1, 'cancellable', 1),
+    # 취소 요청을 넣은 뒤: '취소 요청 판매자 확인 후 처리 예정' + '취소 상세' 버튼
+    ('musinsa_cancel_requested', 'musinsa', '202611252127200001', True, True, 1, 'cancel_pending', 0),
     ('fashionplus_cancellable', 'fashionplus', '142874265', True, True, 1, 'cancellable', 1),
     ('fashionplus_shipped', 'fashionplus', '142844116', True, True, 1, 'shipped', 0),
     ('fashionplus_cancelled', 'fashionplus', '142799733', True, True, 1, 'already_cancelled', 0),
