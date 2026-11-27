@@ -379,3 +379,17 @@ def test_POST는_연결_끊김이어도_다시_보내지_않는다():
         client()._request('POST', '/x', json={})
     assert e.value.reason is FailReason.BRIDGE_DOWN
     assert route.call_count == 1
+
+
+@respx.mock
+def test_무신사_쿠폰_대조() -> None:
+    route = respx.post(f'{API}/musinsa/coupon-check').mock(
+        return_value=httpx.Response(200, json={'ok': True, 'expected': 22250, 'sheet': 0, 'exhausted': '376554'})
+    )
+    out = client().musinsa_coupon_check('6850278', 0, qty=2, order_no='202611279BCCCD', account='buy-1')
+    assert out['exhausted'] == '376554'
+    import json as _j
+
+    body = _j.loads(route.calls.last.request.content)
+    assert body == {'goods_no': '6850278', 'sheet_coupon': 0, 'qty': 2, 'order_no': '202611279BCCCD', 'account': 'buy-1'}
+    assert route.calls.last.request.headers['X-Tenant-Id'] == TENANT

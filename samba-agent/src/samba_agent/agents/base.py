@@ -73,12 +73,18 @@ class AgentFailure(Exception):
     """에이전트 중단. 감독자가 보는 것은 이걸 바꾼 AgentResult 다."""
 
     def __init__(
-        self, status: Literal['fail', 'needs_human'], reason: str, fail_reason: FailReason
+        self,
+        status: Literal['fail', 'needs_human'],
+        reason: str,
+        fail_reason: FailReason,
+        payload: dict[str, object] | None = None,
     ) -> None:
         super().__init__(reason)
         self.status = status
         self.reason = reason
         self.fail_reason = fail_reason
+        # 실패에도 근거 값(원가·마진 등)을 싣는다 — 마진 미달 자동 취소중 메모가 이 값을 쓴다(2026-11-27)
+        self.payload = dict(payload or {})
 
 
 # 수리 전에 한 번 더 돌려 볼 읽기 전용 스크립트(이름 끝). 배송지 저장·주문서 정돈처럼 화면을 바꾸는 스크립트는
@@ -460,6 +466,7 @@ def run_agent(
     except AgentFailure as e:
         return AgentResult(
             status=e.status,
+            payload=dict(getattr(e, 'payload', None) or {}),
             reason=e.reason,
             fail_reason=e.fail_reason,
             evidence=tuple(evidence()) if evidence is not None else (),

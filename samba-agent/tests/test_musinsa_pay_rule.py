@@ -469,3 +469,121 @@ def test_적용됐는데_무신사페이가_아닌_수단이면_사람에게(mus
 def test_후보_타일은_BC_페이코를_빼고_금액_큰_순():
     names = [t['name'] for t in candidate_tiles(INFO['tiles'])]
     assert names == ['토스페이 × 삼성카드', '무신사페이 × 하나카드', 'KB Pay', '무신사페이 × 농협카드']
+
+
+# ---- 사람에게 넘기기 전 손익 확인(2026-11-27 반스 하프캡) ----
+# 삼바 원가는 1인 1회 쿠폰을 넣은 57,140원, 주문서는 쿠폰 0원 89,000원 — 결제앱 할인 최대라 '사람 결제'로 넘어가
+# 역마진을 아무도 몰랐다. 결제앱 할인을 다 받아도 손해면 MARGIN(가격X·취소중) 으로 멈춘다.
+
+VANS_READ = {
+    'ok': True,
+    'base_cost': 89000,
+    'money': {'cost': 89000, 'balance': 1645810, 'reward': 0, 'points_used': 0},
+    'pay': {
+        'active_card': 'NH카드 (275*)',
+        'cost': 89000,
+        'reward': 0,
+        'points_used': 0,
+        'hyundai': {'discount': 0, 'remain': 0, 'billed': None},
+    },
+    'tiles': [{'name': '토스페이 × 삼성카드', 'amount': 2000}],
+}
+
+
+def _vans(revenue: float = 65130) -> Assignment:
+    order = OrderRef(
+        order_no='202611279BCCCD', source='MUSINSA', seller='신세계몰', sku='하프캡', option='270',
+        sale_price=83500, revenue=revenue,
+    )
+    return Assignment(order=order, allowed_tools=('run_script', 'progress', 'switch_tab'), rules='', dry_run=False)
+
+
+@respx.mock
+def test_결제앱_할인을_받아도_역마진이면_사람결제가_아니라_마진미달(musinsa) -> None:
+    calls: list = []
+    _mock(VANS_READ, {'토스페이 × 삼성카드': _tile(True, method='토스페이', card='삼성카드', cost=87000)}, calls)
+    with pytest.raises(AgentFailure) as e:
+        musinsa._apply_payment_quotes(_vans(), 'buy-1', {**_snap(), 'cost': 89000})
+    assert e.value.fail_reason is FailReason.MARGIN
+    assert e.value.status == 'fail'
+    # 워커가 근거 메모(결제 예정 원가·마진)를 쓰려면 payload 에 원가·마진이 있어야 한다
+    assert e.value.payload['cost'] == 87000
+    assert e.value.payload['margin_pct'] < 0
+    assert '65,130' in e.value.reason
+
+
+@respx.mock
+def test_결제앱_할인으로_마진이_남으면_그대로_사람결제(musinsa) -> None:
+    calls: list = []
+    _mock(VANS_READ, {'토스페이 × 삼성카드': _tile(True, method='토스페이', card='삼성카드', cost=87000)}, calls)
+    with pytest.raises(AgentFailure) as e:
+        musinsa._apply_payment_quotes(_vans(revenue=95000), 'buy-1', {**_snap(), 'cost': 89000})
+    assert e.value.fail_reason is FailReason.PAY_RULE_STOP
+
+
+@respx.mock
+def test_정산금을_모르면_예전처럼_사람결제(musinsa) -> None:
+    calls: list = []
+    _mock(VANS_READ, {'토스페이 × 삼성카드': _tile(True, method='토스페이', card='삼성카드', cost=87000)}, calls)
+    with pytest.raises(AgentFailure) as e:
+        musinsa._apply_payment_quotes(_vans(revenue=0), 'buy-1', {**_snap(), 'cost': 89000})
+    assert e.value.fail_reason is FailReason.PAY_RULE_STOP
+
+
+@respx.mock
+def test_머니_부족이어도_역마진이면_충전요청이_아니라_마진미달(musinsa) -> None:
+    calls: list = []
+    read = {**VANS_READ, 'tiles': [], 'money': {**VANS_READ['money'], 'balance': 1000}}
+    _mock(read, {}, calls)
+    with pytest.raises(AgentFailure) as e:
+        musinsa._apply_payment_quotes(_vans(), 'buy-1', {**_snap(), 'cost': 89000})
+    assert e.value.fail_reason is FailReason.MARGIN
+    assert e.value.payload['cost'] == 89000
+
+
+def test_실패에도_근거값이_결과에_실린다() -> None:
+    from samba_agent.agents.base import run_agent
+
+    def boom() -> AgentResult:
+        raise AgentFailure('fail', '마진 미달', FailReason.MARGIN, payload={'cost': 89000, 'margin_pct': -28.6})
+
+    r = run_agent(boom)
+    assert r.status == 'fail' and r.fail_reason is FailReason.MARGIN
+    assert r.payload == {'cost': 89000, 'margin_pct': -28.6}
+
+
+# ---- 무신사 주문서 쿠폰 → 삼바 원가 쿠폰 대조 ----
+
+
+def _vans_url() -> Assignment:
+    a = _vans()
+    order = a.order.model_copy(update={'product_url': 'https://www.musinsa.com/products/6850278', 'qty': 2})
+    return a.model_copy(update={'order': order})
+
+
+def test_주문서_상품쿠폰을_삼바에_알린다(musinsa) -> None:
+    sent: list = []
+
+    def reporter(goods_no, sheet, qty, order_no, account):
+        sent.append((goods_no, sheet, qty, order_no, account))
+        return {'ok': True, 'expected': 22250, 'sheet': 0, 'exhausted': '376554', 'coupon_name': '반스 블프 25%'}
+
+    musinsa.set_coupon_reporter(reporter)
+    musinsa._report_coupon_to_wave(_vans_url(), 'buy-1', {'product_coupon': 0.0})
+    assert sent == [('6850278', 0, 2, '202611279BCCCD', 'buy-1')]
+    assert any('이미 쓴 쿠폰' in str(ev) for ev in musinsa.evidence)
+
+
+def test_쿠폰_대조_실패는_구매를_막지_않는다(musinsa) -> None:
+    def reporter(*_args):
+        raise RuntimeError('삼바 연결 끊김')
+
+    musinsa.set_coupon_reporter(reporter)
+    musinsa._report_coupon_to_wave(_vans_url(), 'buy-1', {'product_coupon': 0.0})  # 예외 없음
+
+
+def test_주문서를_못_읽었으면_알리지_않는다(musinsa) -> None:
+    sent: list = []
+    musinsa.set_coupon_reporter(lambda *a: sent.append(a) or {'ok': True})
+    musinsa._report_coupon_to_wave(_vans_url(), 'buy-1', {})
+    assert sent == []

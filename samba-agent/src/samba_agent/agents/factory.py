@@ -1,7 +1,7 @@
 """등록부 → 실제 에이전트 객체. 감독자는 이 사전만 받는다."""
 
 from samba_agent.agents.base import AgentFailure, DecideFn
-from samba_agent.agents.buyer import BuyerAgent, ScriptsPendingBuyer, ShippingFn
+from samba_agent.agents.buyer import BuyerAgent, CouponReportFn, ScriptsPendingBuyer, ShippingFn
 from samba_agent.agents.payer import PayerAgent
 from samba_agent.agents.recorder import RecorderAgent
 from samba_agent.agents.registry import Registry
@@ -35,6 +35,7 @@ def build_agents(
     앱 화면 대신 내부 API 로 본다. ``compare_accounts_max`` 는 구매가 원가를 비교할 계정 수 상한이다.
     """
     shipping_fn = _shipping_provider(wave)
+    coupon_fn = _coupon_reporter(wave)
     agents: dict[str, AgentFn] = {}
     for spec in [s for kind in _CLASSES for s in reg.of_kind(kind)]:
         source = reg.source_of(spec.name)
@@ -45,6 +46,7 @@ def build_agents(
         if isinstance(agent, BuyerAgent):
             agent.set_shipping_provider(shipping_fn)
             agent.compare_accounts_max = compare_accounts_max
+            agent.set_coupon_reporter(coupon_fn)
         elif isinstance(agent, PayerAgent | RecorderAgent | VerifierAgent):
             agent.set_wave(wave)
         agents[spec.name] = agent
@@ -61,6 +63,7 @@ def build_agents(
             continue
         only = BuyerAgent(spec, bridge, decide)
         only.set_shipping_provider(shipping_fn)
+        only.set_coupon_reporter(coupon_fn)
         only.compare_accounts_max = compare_accounts_max
         by_source[src.id] = only
     for n, ag in agents.items():
@@ -107,3 +110,16 @@ def _shipping_provider(wave: WaveClient | None) -> ShippingFn | None:
         return out
 
     return fetch
+
+
+def _coupon_reporter(wave: WaveClient | None) -> CouponReportFn | None:
+    """무신사 주문서 쿠폰 → 삼바 원가 쿠폰 대조(소진 쿠폰 학습, 2026-11-27). 삼바 연결이 없으면 None."""
+    if wave is None:
+        return None
+
+    def report(goods_no: str, sheet: int, qty: int, order_no: str, account: str) -> dict[str, object]:
+        return wave.musinsa_coupon_check(
+            goods_no, sheet, qty=qty, order_no=order_no, account=account
+        )
+
+    return report

@@ -653,6 +653,32 @@ class WaveClient:
         body = self._request('POST', f'/orders/{key or "-"}/events', json={'items': items})
         return int(body.get('count') or 0) if isinstance(body, dict) else 0
 
+    def musinsa_coupon_check(
+        self,
+        goods_no: str,
+        sheet_coupon: int,
+        *,
+        qty: int = 1,
+        order_no: str | None = None,
+        account: str | None = None,
+    ) -> dict[str, object]:
+        """무신사 주문서 상품 쿠폰을 삼바 원가 쿠폰과 대조한다 — 모자라면 삼바가 그 쿠폰을 소진 처리(2026-11-27).
+
+        응답 {'ok', 'expected', 'sheet', 'exhausted'(소진 처리한 쿠폰 번호|None), 'coupon_name', 'note'}.
+        """
+        body = self._request(
+            'POST',
+            '/musinsa/coupon-check',
+            json={
+                'goods_no': goods_no,
+                'sheet_coupon': int(sheet_coupon),
+                'qty': int(qty or 1),
+                'order_no': order_no,
+                'account': account,
+            },
+        )
+        return body if isinstance(body, dict) else {}
+
     def close(self) -> None:
         self._client.close()
 

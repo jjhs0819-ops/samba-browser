@@ -35,13 +35,14 @@ from samba_agent.agents.registry import AgentSpec
 from samba_agent.failures import FailReason
 from samba_agent.ops.masking import mask_text
 from samba_agent.sources import Source, default_sources
-from samba_agent.supervisor.policy import is_poison_seller
+from samba_agent.supervisor.policy import is_poison_seller, margin_ok
 from samba_agent.wave.client import WaveError
 
 logger = logging.getLogger(__name__)
 
 # (주문번호, 배송 종류) → 배송지 사전. 배송 종류는 소싱처 강제값이 있으면 그것, 없으면 주문의 값.
 # 개인정보라 반환값은 호출 안에서만 쓰고 버린다
+CouponReportFn = Callable[[str, int, int, str, str], dict[str, object]]
 ShippingFn = Callable[[str, str], dict[str, object]]
 
 # 로그인 아이디로 볼 수 있는 모양(ASCII 영숫자·._-). 한글 별명은 여기 걸리지 않는다
@@ -3107,6 +3108,8 @@ class BuyerAgent(AgentBase):
         snap['points_used'] = used
         # 계정 비교 검증(_audit_quotes)이 보는 값
         snap['coupon_applied'] = _as_float(out.get('coupon')) + _as_float(out.get('cart_coupon'))
+        # 상품 쿠폰만 따로 — 무신사는 삼바 원가 쿠폰과 대조한다(_report_coupon_to_wave)
+        snap['product_coupon'] = _as_float(out.get('coupon'))
         snap['points_balance'] = out.get('points_balance')
         snap['coupons_issued'] = list(getattr(self, '_issued', {}).get(account, []))
         total = _as_float(out.get('total'))
@@ -3374,6 +3377,10 @@ class BuyerAgent(AgentBase):
                     payable,
                 )
             if picked is None:
+                if phone_wait and all_quotes:
+                    cheapest = min(_as_float(q.get('cost')) for q in all_quotes)
+                    if cheapest > 0:
+                        self._stop_if_margin_short(a, account, snap, cheapest, '폰 결제 최저 견적 가정')
                 raise AgentFailure(
                     'needs_human',
                     f'{account}: {why} — 견적 {_quote_rows_brief(list(all_quotes))}',
@@ -3402,6 +3409,31 @@ class BuyerAgent(AgentBase):
         )
         # 후보 전체(수단/카드/원가)도 남긴다 — 왜 그 수단이 골라졌는지(예: L.PAY 롯데카드 줄이 있었는지) 로그로 확인(2026-10-06)
         self.note('견적 후보', _quote_rows_brief(list(quotes)))
+
+    def _stop_if_margin_short(
+        self, a: Assignment, account: str, snap: dict[str, object], cost: float, why: str
+    ) -> None:
+        """사람에게 넘기기(결제앱 결제·머니 충전) 전에 손익을 본다 — 그 결제로도 마진 미달이면 MARGIN 으로 멈춘다.
+
+        보통 경로는 결제수단을 정한 뒤 감독자(check_buyer)가 마진을 본다. 사람에게 넘기는 경로는 그 검사 전에
+        끝나서 역마진 주문이 '사람 결제'로 올라갔다(2026-11-27 반스 하프캡 — 삼바 원가는 1인 1회 쿠폰을 넣은
+        57,140원, 주문서는 쿠폰 0원 89,000원). MARGIN 이면 워커가 근거 메모와 함께 가격X·취소중으로 돌린다.
+        정산금을 모르면(0) 판단하지 않는다 — 근거 없는 취소 금지(사용자 2026-09-28).
+        """
+        order = getattr(a, 'order', None)
+        if cost <= 0 or not isinstance(order, OrderRef) or order.revenue <= 0:
+            return
+        fee = shipping_fee_for(order, self.order_type_of(order, snap))
+        margin = self._margin(order, cost + fee, 0.0)
+        if margin_ok(margin, order.seller):
+            return
+        raise AgentFailure(
+            'fail',
+            f'{account}: {why} 원가 {cost:,.0f}원(배송비 {fee:,.0f}원 별도) > 정산금 '
+            f'{order.revenue:,.0f}원 — 마진 {margin}%, 결제하지 않음',
+            FailReason.MARGIN,
+            payload={'cost': cost, 'margin_pct': margin, 'account': account, 'card': why},
+        )
 
     def _apply_pay_rule(self, a: Assignment, account: str, snap: dict[str, object]) -> bool:
         """사용자 결제 규칙(2026-10-22)으로 수단·카드를 정한다. 정했으면 True. 주문서를 못 읽었을 때만 False(기존 최저 견적).
@@ -3460,7 +3492,12 @@ class BuyerAgent(AgentBase):
                     self.note('결제 규칙', mask_text(f'{name} -{amount:,.0f}원은 이 주문에 적용 안 됨({r.get("note") or r.get("method")})'))
                     continue
                 if phone_pay_tile(name) or r.get('method') != '무신사페이':
-                    # 결제앱(토스·카카오 등) 또는 눌러 보니 무신사페이가 아닌 수단 — 로봇이 낼 수 없는 결제라 사람에게
+                    # 결제앱(토스·카카오 등) 또는 눌러 보니 무신사페이가 아닌 수단 — 로봇이 낼 수 없는 결제라 사람에게.
+                    # 단, 그 할인을 다 받아도 손해면 '사람 결제'가 아니라 마진 미달로 멈춘다(2026-11-27 반스 하프캡:
+                    # 주문서 89,000원 > 정산 65,130원인데 '사람 결제'로 넘어가 사장님이 직접 볼 때까지 몰랐다)
+                    self._stop_if_margin_short(
+                        a, account, snap, base - amount, f'{name} 즉시할인 -{amount:,.0f}원 적용 가정'
+                    )
                     raise AgentFailure(
                         'needs_human',
                         f'{name} 즉시할인 -{amount:,.0f}원이 최대 — 결제앱({r.get("method") or name})이라 결제하지 않음, 사람이 결제',
@@ -3484,6 +3521,7 @@ class BuyerAgent(AgentBase):
                 money = info.get('money') if isinstance(info.get('money'), dict) else {}
                 balance = _as_float(money.get('balance')) if isinstance(money, dict) else 0.0
                 cost = _as_float(money.get('cost')) if isinstance(money, dict) else 0.0
+                self._stop_if_margin_short(a, account, snap, cost or base, '무신사머니 결제 가정')
                 raise AgentFailure(
                     'needs_human',
                     f'무신사머니 잔액 {balance:,.0f}원 < 결제액 {cost:,.0f}원 — 충전 필요, 결제 안 함',
@@ -4584,6 +4622,7 @@ class BuyerAgent(AgentBase):
     ) -> AgentResult:
         """계정·스냅샷을 정한 뒤 이 사이트에서 결제 직전까지 준비한다(옵션·배송지·결제수단)."""
         self._check_account(account, snap)
+        self._report_coupon_to_wave(a, account, snap)
         if (
             source_of(self.spec.name).payment_quotes
             and not snap.get('_quoted')
@@ -4909,6 +4948,47 @@ class BuyerAgent(AgentBase):
             return fn()
         except Exception:  # noqa: BLE001 — 삼바 조회 실패는 중복 판단을 보수적으로 둔다
             return None
+
+    # 삼바웨이브 쿠폰 대조(무신사) — (상품번호, 주문서 상품 쿠폰, 수량, 주문번호, 계정) → 삼바 응답. 없으면 안 한다
+    coupon_reporter: 'CouponReportFn | None' = None
+
+    def set_coupon_reporter(self, fn: 'CouponReportFn | None') -> None:
+        self.coupon_reporter = fn
+
+    def _report_coupon_to_wave(self, a: Assignment, account: str, snap: dict[str, object]) -> None:
+        """무신사 주문서의 실제 상품 쿠폰을 삼바에 알려 원가 쿠폰과 대조하게 한다.
+
+        무신사 쿠폰 API 는 1인 1회 쿠폰을 쓴 뒤에도 '사용 가능'으로 돌려줘서 삼바 원가에 쿠폰이 남는다
+        (2026-11-27 반스 블프 25% — 주문서 0원, 삼바 원가 57,140 vs 실제 89,000). 삼바가 모자란 쿠폰을
+        '소진'으로 등록하면 다음 갱신부터 그 쿠폰이 걸린 상품들의 원가·마켓가가 바로잡힌다.
+        대조 실패는 구매를 막지 않는다 — 근거에만 남긴다.
+        """
+        if self.coupon_reporter is None or source_of(self.spec.name).id != 'MUSINSA':
+            return
+        if snap.get('product_coupon') is None:
+            return
+        pno = str(snap.get('product_no') or '') or product_no_of(a.order.product_url)
+        if not pno:
+            return
+        sheet = int(_as_float(snap.get('product_coupon')))
+        try:
+            res = self.coupon_reporter(pno, sheet, int(a.order.qty or 1), a.order.order_no, account)
+        except Exception as exc:  # noqa: BLE001 — 대조는 부가 기능이라 구매를 막지 않는다
+            self.note('쿠폰 대조', mask_text(f'삼바 대조 실패({str(exc)[:80]})'))
+            return
+        if not isinstance(res, dict) or not res.get('ok'):
+            note = res.get('note') if isinstance(res, dict) else ''
+            self.note('쿠폰 대조', mask_text(f'삼바 대조 못 함({str(note)[:80]})'))
+            return
+        expected = _as_float(res.get('expected'))
+        if res.get('exhausted'):
+            self.note(
+                '쿠폰 대조',
+                f'삼바 원가 쿠폰 {expected:,.0f}원({str(res.get("coupon_name") or "")[:30]}) vs 주문서 {sheet:,.0f}원 '
+                '— 이미 쓴 쿠폰으로 등록(다음 갱신부터 원가에서 뺀다)',
+            )
+        elif expected:
+            self.note('쿠폰 대조', f'삼바 원가 쿠폰 {expected:,.0f}원 · 주문서 {sheet:,.0f}원 — 일치')
 
     def set_shipping_provider(self, provider: ShippingFn | None) -> None:
         """배송지 공급자(삼바웨이브 상세)를 꽂는다. 배선은 factory 가 한다.
