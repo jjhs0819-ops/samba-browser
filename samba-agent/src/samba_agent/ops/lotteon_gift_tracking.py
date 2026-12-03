@@ -33,14 +33,14 @@ from samba_agent.ops.ssg_gift_accept import (
     Phone,
     find_phone_serial,
     find_text,
-    phone_on_hold,
+    wait_foreground,
 )
 
 log = logging.getLogger(__name__)
 
 ROOM = '롯데ON'
 PREFIX = '[롯데ON]'
-INTERVAL_S = 60 * 60  # 사용자 2026-10-03 "루프 1시간으로"
+INTERVAL_S = 3 * 60 * 60
 RETRY_S = 10 * 60  # 방을 못 열었을 때 다시 보기까지
 # 방을 위로 올려 보는 쪽 수 — 한 쪽에 알림 두세 개가 보인다
 MAX_PAGES = 14
@@ -122,7 +122,7 @@ def pair_order_no(notice: GiftNotice, all_notices: list[GiftNotice]) -> str:
 def open_room(phone: Phone, *, sleep: Callable[[float], None] = time.sleep) -> bool:
     """카카오톡 '롯데ON' 방을 맨 아래(최근 알림)에서 연다."""
     phone.launch(KAKAO)
-    sleep(3)
+    wait_foreground(phone, KAKAO, 25, sleep)
     reopened = False
     for _ in range(5):
         nodes = phone.nodes()
@@ -135,9 +135,11 @@ def open_room(phone: Phone, *, sleep: Callable[[float], None] = time.sleep) -> b
             return _in_room(phone.nodes())
         # 새로 연 카카오톡은 '친구' 탭에서 시작한다 — 채팅 탭으로 간 뒤 목록에서 방을 찾는다(실기 2026-10-03:
         # 읽기가 끝나면 카카오톡을 끝내게 한 뒤부터 매번 친구 탭이라 방을 못 찾아 3분마다 실패했다)
-        chat_tab = next((n for n in nodes if n.text == '채팅' and n.y > 1300), None) or find_text(
-            nodes, '채팅'
-        )
+        # 카카오톡이 바뀌어 아래 탭이 '채팅 탭 63개의 새로운 업데이트' 처럼 글이 길어졌다(실기 2026-11-18 — 방을 못 열었다)
+        chat_tab = next(
+            (n for n in nodes if n.y > 1300 and (n.text == '채팅' or n.desc.startswith('채팅 탭'))),
+            None,
+        ) or find_text(nodes, '채팅')
         if chat_tab is not None and not _in_room(nodes):
             phone.tap(chat_tab.x, chat_tab.y) if chat_tab.y > 1300 else phone.tap(180, 1490)
             sleep(2)
@@ -201,6 +203,10 @@ def enter_search(
             return None
     phone.tap(box.x, box.y)
     sleep(0.5)
+    # 검색창에 남은 글자를 먼저 지운다 — 사람이 이름을 붙여 넣은 채 두면 'ON' 이 그 뒤에 이어 쳐져('이명자ON')
+    # 적중 0 으로 끝나 송장을 못 읽는다(실기 2026-11-17 폰 검색창에 이름이 남아 있었다). 끝으로 보내 지운다
+    phone.key('123')  # KEYCODE_MOVE_END
+    phone._run('shell', 'input', 'keyevent', *(['67'] * 60))  # KEYCODE_DEL × 60
     phone._run('shell', 'input', 'text', word)
     phone.key('66')  # Enter
     sleep(1.8)
@@ -437,8 +443,14 @@ def collect_lotteon_gift_tracking(
         out['read'] += 1
         if seen.done(notice.number):
             continue
+        if not notice.carrier:
+            # 택배사를 못 읽었으면 롯데택배로 넣지 않는다 — 한진 송장이 롯데택배로 저장돼 조회가 안 되던 건(2026-10-08 부천 소사구).
+            # 알림 글이 잘려 택배사 줄이 빠졌을 수 있다 — 다음 바퀴에 다시 본다
+            log.warning('[롯데ON 선물 송장] 택배사를 못 읽어 건너뜀 — 송장 %s', notice.number)
+            out['skipped'] += 1
+            continue
         res = wave.write_lotteon_gift_tracking(  # type: ignore[attr-defined]
-            company=notice.carrier or '롯데택배',
+            company=notice.carrier,
             number=notice.number,
             sourcing_order_number=pair_order_no(notice, notices),
             customer_name=notice.recipient,
@@ -487,33 +499,53 @@ def start_lotteon_gift_tracking_loop(
     adb: str | None = None,
     phone_serial: str | None = None,
 ) -> threading.Thread:
-    """1시간마다(주문 작업이 없을 때만) 롯데ON 선물 송장을 모은다. 폰이 없으면 그 바퀴는 건너뛴다."""
+    """3시간마다(주문 작업이 없을 때만) 롯데ON 선물 송장을 모은다."""
     adb_path = adb or os.environ.get('SAMBA_ADB') or DEFAULT_ADB
     want = phone_serial or os.environ.get('SAMBA_PAY_PHONE') or DEFAULT_PHONE
     seen = SeenStore(state_dir / SEEN_FILE)
 
     def loop() -> None:
-        # 켜자마자 한 번 돈다 — 재시작이 잦은 날에도 밀리지 않게
-        wait = 90.0
+        # 켜자마자 곧 한 번 돈다 — 3시간 뒤에야 처음 돌면 그동안 송장이 밀린다. 못 돌았을 때(작업 중·폰 연결 없음)는
+        # 3시간을 통째로 건너뛰지 않고 RETRY_S 뒤에 다시 본다(2026-11-18 야간에 폰 연결이 없어 조용히 건너뛰었다)
+        wait = 120
         while True:
             time.sleep(wait)
             wait = INTERVAL_S
             try:
-                if not idle() or phone_on_hold():
-                    wait = 120.0  # 작업이 끝나는 대로 다시 본다
+                from samba_agent.ops import musinsa_hold
+
+                if musinsa_hold.phone_busy():
+                    # 이 폰으로 상품권 채우기 중(다른 폰으로 채우면 그대로 돈다) — 끝에 카톡을 꺼서 상품권 알림톡을 막으면 안 된다(2026-12-01 09:10 채우기 멈춤)
+                    wait = RETRY_S
+                    log.info('[롯데ON 선물 송장] 상품권 채우기 중이라 건너뜀 — %d분 뒤 다시', RETRY_S // 60)
+                    continue
+                if not idle():
+                    wait = RETRY_S
+                    log.info(
+                        '[롯데ON 선물 송장] 주문 작업이 있어 건너뜀 — %d분 뒤 다시', RETRY_S // 60
+                    )
                     continue
                 serial = find_phone_serial(adb_path, want)
                 if serial is None:
+                    wait = RETRY_S
+                    log.info(
+                        '[롯데ON 선물 송장] 폰 연결을 못 찾아 건너뜀 — %d분 뒤 다시', RETRY_S // 60
+                    )
                     continue
-                with PHONE_BUSY:
+                with PHONE_BUSY.priority('batch', '롯데ON 선물 송장 읽기'), PHONE_BUSY:
+                    if not idle():
+                        wait = RETRY_S
+                        continue
                     res = collect_lotteon_gift_tracking(
                         wave, Phone(adb_path, serial), seen, idle=idle
                     )
                 if res is None:
                     # 2분마다 다시 열면 폰을 쓰는 다른 작업(앱 결제 등)과 계속 부딪친다(2026-10-03)
-                    wait = RETRY_S
+                    wait = (
+                        30 * 60
+                    )  # 방을 못 열면 3시간을 통째로 건너뛰지 않고 30분 뒤 다시(카카오톡 화면이 바뀐 날 하루를 날렸다)
                     log.info(
-                        '[롯데ON 선물 송장] 방을 못 열었거나 주문 작업이 시작돼 멈춤 — 10분 뒤 다시'
+                        '[롯데ON 선물 송장] 방을 못 열었거나 주문 작업이 시작돼 멈춤 — 30분 뒤 다시'
                     )
                 else:
                     log.info(
@@ -523,7 +555,10 @@ def start_lotteon_gift_tracking_loop(
                         res['skipped'],
                     )
             except Exception:
-                log.exception('[롯데ON 선물 송장] 수집 실패 — 다음 바퀴에 다시')
+                wait = (
+                    30 * 60
+                )  # adb 가 잠깐 끊긴 것(실기 2026-11-18 input text 시간 초과)이 3시간을 날리지 않게
+                log.exception('[롯데ON 선물 송장] 수집 실패 — 30분 뒤 다시')
 
     th = threading.Thread(target=loop, name='lotteon-gift-tracking', daemon=True)
     th.start()

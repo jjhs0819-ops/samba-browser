@@ -16,8 +16,10 @@ import subprocess
 import threading
 import time
 import xml.etree.ElementTree as ET
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
+from typing import Self
 
 log = logging.getLogger(__name__)
 
@@ -25,22 +27,195 @@ DEFAULT_ADB = os.path.expanduser(r'~\Downloads\pt\platform-tools\adb.exe')
 # 결제 폰(임성희 폰 SM-A426N) — 무선 디버깅이면 기기 이름이 'adb-<시리얼>-…' 이나 IP:포트라 시리얼을 품은 줄을 찾는다
 DEFAULT_PHONE = 'R5CR30LFATY'
 KAKAO = 'com.kakao.talk'
-# 폰을 쓰는 주기 작업(得物 송장·롯데ON 선물 송장)이 서로 겹치지 않게 잡는 자물쇠
-PHONE_BUSY = threading.Lock()
-# 사람이(또는 다른 세션이) 폰을 직접 만지는 동안 samba-agent 폴더에 만들어 두는 파일 — 있으면 주기 작업이 폰에 손대지 않는다
+# 폰을 쓰는 모든 작업(得物 구매·송장, 롯데ON 선물 송장, SSG 선물 수락)이 서로 겹치지 않게 잡는 자물쇠 — 아래 PhoneLock
+_AGENT_ROOT = os.path.dirname(
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+)
+
+
+def pay_phone() -> str:
+    """이 프로세스가 쓰는 폰 시리얼 — 환경변수 SAMBA_PAY_PHONE(상품권 채우기 --phone 등), 없으면 임성희폰."""
+    return (os.environ.get('SAMBA_PAY_PHONE') or '').strip() or DEFAULT_PHONE
+
+
+def lock_path_for(base: str, serial: str) -> str:
+    """폰별 잠금 파일 경로. 기본 폰은 base 그대로(이전 판과 같은 파일), 다른 폰은 같은 폴더의 phone-<시리얼>.lock."""
+    if not serial or serial == DEFAULT_PHONE:
+        return base
+    safe = ''.join(c if c.isalnum() or c in '-_.' else '_' for c in serial)
+    return os.path.join(os.path.dirname(base), f'phone-{safe}.lock')
+
+
+class PhoneLock:
+    """폰 하나를 한 번에 한 작업만 쓰게 하는 자물쇠 — 스레드 사이는 RLock, 프로세스 사이는 파일 잠금.
+
+    예전엔 threading.Lock 이라 같은 프로세스 안에서만 통했다. 그래서 다른 프로세스(수동 스크립트·다른 세션)나
+    잠금을 안 쓰던 SSG 선물 수락이 득물 구매·롯데ON 선물 송장과 폰 화면을 두고 부딪쳐 검색 버튼·결제창을 못 찾고
+    멈췄다(2026-10-08). 파일 잠금은 프로세스가 죽으면 운영체제가 풀어 줘서 남는 잠금이 없다.
+    같은 스레드가 다시 들어와도(재진입) 막히지 않는다.
+    """
+
+    # 2026-11-30 폰 관제탑: 파일 잠금을 잡은 뒤 관제탑 열쇠도 받는다(SAMBA 브라우저·다른 PC·andrew·사람과 순서를 맞춘다).
+    # 급한 일(결제 승인·사람 손)이 오면 Phone._run 이 check_yield 로 알아채 PhoneYield 를 던지고 손을 뗀다.
+    YIELD_CHECK_S = 3.0
+    # 관제탑에 한 번 물을 때 기다리는 최대 초 — 못 받으면 파일 잠금을 놓고 다시 묻는다
+    LEASE_TRY_S = 5.0
+
+    def __init__(self, path: str, poll_s: float = 0.5) -> None:
+        self._path = path
+        self._poll = poll_s
+        self._rlock = threading.RLock()
+        self._depth = 0
+        self._fh: object | None = None
+        self._owner_tid: int | None = None
+        self._lease_owner: str | None = None
+        self._last_check = 0.0
+        self._local = threading.local()
+
+    @property
+    def serial(self) -> str:
+        return pay_phone()
+
+    def _lock_path(self) -> str:
+        """폰마다 다른 잠금 파일 — 기본 폰은 예전 이름(phone.lock) 그대로, 다른 폰은 phone-<시리얼>.lock.
+
+        잠금 파일이 하나뿐이면 다른 폰으로 상품권을 채워도 임성희폰 작업(선물 수락·송장 읽기)이 같이 멈춘다(사장님 2026-12-01 '폰별로').
+        """
+        return lock_path_for(self._path, self.serial)
+
+    @contextmanager
+    def priority(self, level: str, purpose: str = '') -> Iterator[None]:
+        """이 스레드가 다음에 잡는 열쇠의 급한 정도(pay·gift·batch)와 용도. 기본은 batch."""
+        old = getattr(self._local, 'prio', None)
+        self._local.prio = (level, purpose)
+        try:
+            yield
+        finally:
+            self._local.prio = old
+
+    def check_yield(self) -> None:
+        """이 스레드가 열쇠를 쥐고 있는데 더 급한 일이 기다리면 PhoneYield. 3초에 한 번만 묻는다."""
+        if self._depth == 0 or self._owner_tid != threading.get_ident() or self._lease_owner is None:
+            return
+        now = time.monotonic()
+        if now - self._last_check < self.YIELD_CHECK_S:
+            return
+        self._last_check = now
+        from samba_agent.ops import phone_arbiter_client as arbiter
+
+        if arbiter.must_yield(self.serial, self._lease_owner):
+            raise PhoneYield('폰 관제탑: 더 급한 일(결제 승인·사람)이 폰을 기다린다 — 지금 작업을 멈추고 양보')
+
+    def _try_file_lock(self) -> bool:
+        fh = open(self._lock_path(), 'a+b')  # noqa: SIM115 — 잠금을 쥐고 있는 동안 열어 둔다
+        try:
+            if os.name == 'nt':
+                import msvcrt
+
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            fh.close()
+            return False
+        self._fh = fh
+        return True
+
+    def acquire(self, timeout: float | None = None) -> bool:
+        if not self._rlock.acquire(timeout=-1 if timeout is None else timeout):
+            return False
+        if self._depth == 0:
+            end = None if timeout is None else time.monotonic() + timeout
+            # 관제탑 열쇠를 기다리는 동안 파일 잠금을 쥐고 있지 않는다 — 열쇠를 통째로 쥔 다른 프로세스(상품권 채우기)가
+            # 자기 단계마다 이 파일 잠금을 잡아야 하는데, 쥐고 기다리면 서로를 기다리다 막힌다(2026-12-01)
+            while True:
+                if self._try_file_lock():
+                    left = None if end is None else max(0.0, end - time.monotonic())
+                    if self._take_lease(min(self.LEASE_TRY_S, left) if left is not None else self.LEASE_TRY_S):
+                        break
+                    self._drop_file_lock()
+                if end is not None and time.monotonic() >= end:
+                    self._rlock.release()
+                    return False
+                time.sleep(self._poll)
+        self._depth += 1
+        return True
+
+    def _take_lease(self, wait_s: float | None) -> bool:
+        from samba_agent.ops import phone_arbiter_client as arbiter
+
+        level, purpose = getattr(self._local, 'prio', None) or ('batch', '')
+        owner = f'harness-phone:{os.getpid()}:{threading.get_ident()}'
+        try:
+            ok = arbiter.acquire(
+                self.serial, owner, priority=level, purpose=purpose or '하네스 폰 작업',
+                wait_s=self.LEASE_TRY_S if wait_s is None else wait_s,
+            )
+        except Exception:
+            log.warning('폰 관제탑 열쇠 요청 실패 — 파일 잠금만으로 진행', exc_info=True)
+            ok, owner = True, None  # type: ignore[assignment]
+        if ok:
+            self._lease_owner = owner
+            self._owner_tid = threading.get_ident()
+            self._last_check = time.monotonic()
+        return ok
+
+    def _drop_file_lock(self) -> None:
+        if self._fh is not None:
+            fh, self._fh = self._fh, None
+            try:
+                if os.name == 'nt':
+                    import msvcrt
+
+                    fh.seek(0)  # type: ignore[attr-defined]
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)  # type: ignore[attr-defined]
+            finally:
+                fh.close()  # type: ignore[attr-defined]
+
+    def release(self) -> None:
+        self._depth -= 1
+        if self._depth == 0:
+            owner, self._lease_owner, self._owner_tid = self._lease_owner, None, None
+            if owner is not None:
+                from samba_agent.ops import phone_arbiter_client as arbiter
+
+                try:
+                    arbiter.release(self.serial, owner)
+                except Exception:
+                    log.warning('폰 관제탑 열쇠 놓기 실패', exc_info=True)
+            self._drop_file_lock()
+        self._rlock.release()
+
+    def __enter__(self) -> Self:
+        self.acquire()
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.release()
+
+
+PHONE_BUSY = PhoneLock(os.path.join(_AGENT_ROOT, 'phone.lock'))
+
+# 우리 포크 호환 — 원작자는 2026-11-03(1531a848)에 PHONE_HOLD 표식을 없앴지만, 우리 得物 송장 루프
+# (ops/dewu_tracking.py)는 아직 이 함수를 본다. 원작자 판으로 이 파일을 바꾸면서 같이 지워져 하네스가 켜지지 않았다
 PHONE_HOLD_FILE = 'PHONE_HOLD'
-_AGENT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 
 def phone_on_hold() -> bool:
     """PHONE_HOLD 파일이 있으면 True(2026-10-03: 得物 송장 루프가 앱 결제 중인 폰을 가로채 결제가 끊겼다)."""
     return os.path.exists(os.path.join(_AGENT_ROOT, PHONE_HOLD_FILE))
+
+
 CHANNEL = 'SSG닷컴'
 GO_GIFT = '선물 받으러 가기'
 CHECK_BTN = '옵션/배송지 확인'
 DOOR = '부재 시 문앞에 놓아주세요'
 ACCEPT = '선물 받기'
 DONE = '선물 받기 완료'
+CONSENT = '배송에 필요한 개인정보수집에 모두 동의'
 LATER = '다음에 할게요!'
 CLOSE_ID = 'com.kakao.talk:id/webview_navi_close_button'
 # 알림톡 버튼 글자는 주문 방식에 따라 다르다 — 배송지를 대신 넣은 주문은 '선물 확인하기'로 온다(실기 2026-10-02)
@@ -118,6 +293,8 @@ class Phone:
         self.serial = serial
 
     def _run(self, *args: str, timeout: float = 20) -> str:
+        # 폰 관제탑이 양보를 요청했으면(결제 승인·사람 손) 다음 동작 전에 멈춘다
+        PHONE_BUSY.check_yield()
         done = subprocess.run(
             [self.adb, *adb_server_args(), '-s', self.serial, *args],
             capture_output=True,
@@ -169,6 +346,26 @@ class Phone:
         win = self._run('shell', 'dumpsys', 'window')
         m = re.search(r'mCurrentFocus=Window\{\S+ \S+ ([\w.]+)/', win)
         return m.group(1) if m else ''
+
+    def pixel(self, x: int, y: int) -> tuple[int, int, int] | None:
+        """화면 한 점의 실제 색 — 접근성 트리에 숨은 요소가 남아 있을 때 눈에 보이는 것을 확인한다. 못 읽으면 None."""
+        try:
+            from io import BytesIO
+
+            from PIL import Image
+
+            done = subprocess.run(
+                [self.adb, *adb_server_args(), '-s', self.serial, 'exec-out', 'screencap', '-p'],
+                capture_output=True,
+                timeout=20,
+                check=False,
+                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+            )
+            image = Image.open(BytesIO(done.stdout)).convert('RGB')
+            return image.getpixel((x, y))
+        except Exception as e:  # noqa: BLE001 — 못 읽으면 겹침으로 보고 멈춘다
+            log.warning('화면 색 읽기 실패: %s', e)
+            return None
 
     def tap(self, x: int, y: int) -> None:
         self._run('shell', 'input', 'tap', str(x), str(y))
@@ -254,6 +451,10 @@ def find_phone_serial(adb: str, want: str = DEFAULT_PHONE) -> str | None:
 
 class GiftAcceptError(Exception):
     """선물 수락 실패 — 사유는 사람에게 넘길 한 줄(개인정보 없음)."""
+
+
+class PhoneYield(GiftAcceptError):
+    """폰 관제탑이 양보를 요청했다 — 더 급한 일(결제 승인·사람 손)을 위해 지금 폰 작업을 멈춘다. 나중에 다시 한다."""
 
 
 def _visible(nodes: list[Node], text: str) -> Node | None:
@@ -362,7 +563,9 @@ def accept_ssg_gift(
             pages += 1
             if pages > MAX_PAGES or tried >= MAX_NOTICES:
                 _close_browser(phone, sleep)
-                raise GiftAcceptError(f'알림 {tried}건을 봤지만 이 주문({wanted})의 선물을 못 찾았다')
+                raise GiftAcceptError(
+                    f'알림 {tried}건을 봤지만 이 주문({wanted})의 선물을 못 찾았다'
+                )
             phone.swipe_down()
             sleep(1.2)
             nodes = phone.nodes()
@@ -371,7 +574,9 @@ def accept_ssg_gift(
         tried += 1
         if tried > MAX_NOTICES:
             _close_browser(phone, sleep)
-            raise GiftAcceptError(f'알림 {MAX_NOTICES}건을 봤지만 이 주문({wanted})의 선물을 못 찾았다')
+            raise GiftAcceptError(
+                f'알림 {MAX_NOTICES}건을 봤지만 이 주문({wanted})의 선물을 못 찾았다'
+            )
         phone.tap(gos[idx].x, gos[idx].y)
         idx += 1
         # 3) 선물받기 화면 → 옵션/배송지 확인(글자 뒤에 '10/9(금) 23:59까지 …' 기한이 붙는다)
@@ -469,11 +674,29 @@ def source_order_no_of(out: dict) -> str:
     return ''
 
 
+def wait_foreground(
+    phone: 'Phone', package: str, seconds: float = 25.0, sleep: Callable[[float], None] = time.sleep
+) -> bool:
+    """그 앱이 앞으로 나올 때까지 기다린다(콜드 스타트 5~20초). 나왔으면 True.
+
+    앱을 열자마자 화면 글자를 읽으면 아직 앞에 있는 홈 화면(런처)의 앱 이름들을 읽고 '화면이 떴다'로 착각해
+    카카오톡 방을 못 열었다고 끝났다(실기 2026-10-08: 롯데ON 선물 송장·SSG 선물 수락이 반나절 같은 사유로 멈춤).
+    """
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if phone.top_package() == package:
+            sleep(1.5)  # 첫 화면이 그려질 때까지 조금 더
+            return True
+        sleep(1.0)
+    return False
+
+
 def make_after_done(
     source_of_job: Callable[[object], tuple[str, str]],
     *,
     adb: str | None = None,
     phone_serial: str | None = None,
+    gift_repair: Callable[..., str | None] | None = None,
 ) -> Callable[[object, dict], str | None]:
     """끝난 작업 뒤처리 — SSG 선물 주문이면 폰에서 선물을 받는다. source_of_job(작업) → (소싱처, 상품명)."""
     from samba_agent.agents.buyer import model_code_of
@@ -498,22 +721,52 @@ def make_after_done(
         if serial is None:
             return 'SSG 선물 수락 못 함 — 결제 폰이 연결돼 있지 않다(카카오톡에서 직접 수락 필요, 기한 1주일)'
         phone = Phone(adb_path, serial)
-        try:
-            # 주문번호로 카톡 검색해 받는다(스크롤 탐색은 알림이 쌓이면 못 찾는다) — 번호를 모르거나 실패하면 옛 방식으로
-            order_no = source_order_no_of(out)
-            if order_no:
-                from samba_agent.ops.ssg_gift_search import accept_ssg_gift_by_search
+        # 득물 구매·롯데ON 선물 송장과 폰 화면을 두고 부딪치지 않게 자물쇠를 잡고 한다
+        with PHONE_BUSY.priority('gift', 'SSG 선물 수락'), PHONE_BUSY:
+            try:
+                foreground = phone.top_package()
+                if foreground not in (KAKAO, SSG_APP, 'com.sec.android.app.launcher', 'com.android.launcher', 'com.android.launcher3', 'launcher'):
+                    # 여기는 다른 폰 작업과 나누는 공용 자물쇠가 없다 — 바로 뒤 선물확인 대기열(공용 자물쇠를 잡고 카카오톡을
+                    # 앞으로 띄움)이 몇 분 안에 이어 받는다
+                    return 'SSG 선물 수락 실패 — 사용자 폰 화면 사용 중, 폰 조작하지 않음'
+                # 주문번호로 카톡 검색해 받는다(스크롤 탐색은 알림이 쌓이면 못 찾는다) — 번호를 모르거나 실패하면 옛 방식으로
+                order_no = source_order_no_of(out)
+                if order_no:
+                    from samba_agent.ops.ssg_gift_search import accept_ssg_gift_by_search
 
-                try:
-                    return 'SSG ' + accept_ssg_gift_by_search(phone, order_no)
-                except GiftAcceptError as e:
-                    log.warning('선물 수락(카톡 검색) 실패 — 옛 방식으로 다시: %s', e)
-            return 'SSG ' + accept_ssg_gift(phone, model_code_of(sku) or '', sku=sku)
-        except GiftAcceptError as e:
-            return f'SSG 선물 수락 실패 — {e}(카카오톡에서 직접 수락 필요)'
-        except (OSError, subprocess.TimeoutExpired) as e:
-            return (
-                f'SSG 선물 수락 실패 — 폰 명령 오류 {type(e).__name__}(카카오톡에서 직접 수락 필요)'
-            )
+                    try:
+                        return 'SSG ' + accept_ssg_gift_by_search(
+                            phone,
+                            order_no,
+                            sku=sku,
+                            model_code=model_code_of(sku) or '',
+                        )
+                    except GiftAcceptError as e:
+                        from samba_agent.ops.evidence import save_phone_shot, tag
+
+                        shot = save_phone_shot(adb_path, serial, order_no, 'gift_search_failed', tuple(adb_server_args()))
+                        first_failure = str(e)
+                        log.warning('선물 수락(카톡 검색) 최초 실패: %s%s', e, tag(shot))
+                        if gift_repair is not None:
+                            repaired = gift_repair(phone, sku=sku, model_code=model_code_of(sku) or '', problem=first_failure)
+                            if repaired:
+                                return 'SSG ' + repaired
+                        if any(stage in first_failure for stage in ('화면', '배송정보', '선물 받기', '상품')):
+                            return f'SSG 선물 수락 실패 — {first_failure}{tag(shot)}'
+                        try:
+                            return 'SSG ' + accept_ssg_gift(phone, model_code_of(sku) or '', sku=sku)
+                        except GiftAcceptError as fallback_error:
+                            raise GiftAcceptError(f'최초: {first_failure} / 재시도: {fallback_error}') from fallback_error
+                return 'SSG ' + accept_ssg_gift(phone, model_code_of(sku) or '', sku=sku)
+            except GiftAcceptError as e:
+                # 실패 순간의 폰 화면을 남긴다 — 글자 덤프만으로는 안내 팝업·완료 화면을 오판한다(2026-10-14)
+                from samba_agent.ops.evidence import save_phone_shot, tag
+
+                shot = save_phone_shot(
+                    adb_path, serial, source_order_no_of(out) or '', 'gift_accept', tuple(adb_server_args())
+                )
+                return f'SSG 선물 수락 실패 — {e}(카카오톡에서 직접 수락 필요){tag(shot)}'
+            except (OSError, subprocess.TimeoutExpired) as e:
+                return f'SSG 선물 수락 실패 — 폰 명령 오류 {type(e).__name__}(카카오톡에서 직접 수락 필요)'
 
     return after

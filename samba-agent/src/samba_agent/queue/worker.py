@@ -170,7 +170,7 @@ class Worker:
     def _tick(self) -> Job | None:
         if self.d.ready is not None and not self.d.ready():
             return None
-        job = self.d.queue.claim(skip_sources=hold_sources_now())
+        job = self.d.queue.claim(skip_sources=hold_sources_now() + musinsa_hold_sources())
         if job is None:
             return None
         version = self.d.version()
@@ -649,6 +649,24 @@ def hold_sources_now(now: datetime | None = None) -> tuple[str, ...]:
     hm = kst.hour * 60 + kst.minute
     if any(a <= hm < b for a, b in GS_DATE_EDGE_HOLD):
         return ('GSShop',)
+    return ()
+
+
+def musinsa_hold_sources() -> tuple[str, ...]:
+    """무신사머니 상품권 채우기 중이면 무신사·29CM 작업을 집지 않는다(대기열에 그대로 둔다).
+
+    채우기가 같은 무신사 계정으로 결제·등록·잔액 확인을 하는 동안 로봇이 같은 계정의 무신사머니로 사면 잔액이
+    엇갈려 채우기가 멈춘다(원작자 실기 2026-12-01). 원작자는 needs_ai 로 비켜 두었다가 다시 넣지만, 우리 큐에는
+    소싱처를 잠시 집지 않는 길(GS샵 자정 보류와 같은 claim skip)이 있어 그것을 쓴다 — 보류가 풀리면 다음 회차에 그대로 집는다.
+    보류 파일 판정이 실패해도 로봇 구매는 멈추지 않는다.
+    """
+    try:
+        from samba_agent.ops import musinsa_hold
+
+        if musinsa_hold.active():
+            return tuple(sorted(musinsa_hold.HOLD_SOURCES))
+    except Exception:  # noqa: BLE001 — 보류 판정 실패로 구매 큐 전체를 멈추지 않는다
+        _log.exception('무신사 보류 판정 실패(무시)')
     return ()
 
 

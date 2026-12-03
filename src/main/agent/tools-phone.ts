@@ -119,6 +119,11 @@ export interface PhoneToolContext {
    * 인증번호 값은 돌려주지 않는다 — 이미 페이지에 채워졌기 때문이다
    */
   waitForSmsCode?: (host?: string) => Promise<SmsCodeOutcome>
+  /**
+   * 폰 관제탑 열쇠(공용 폰을 하네스·사람과 번갈아 쓴다). 화면을 바꾸는 도구 전에 부른다.
+   * null 이면 써도 된다, 글자면 그 거부 문구를 그대로 돌려준다. 배선 전이면 없다(예전처럼 바로 조작)
+   */
+  lease?: (serial: string, label: string) => Promise<string | null>
 }
 
 // 스키마가 서로 다른 도구를 한 배열에 담기 위한 공통 타입(웹 도구 배열과 같은 취지).
@@ -194,6 +199,11 @@ export function createPhoneTools(ctx: PhoneToolContext): PhoneTool[] {
 
     // guard 모드에서 간편결제·은행 앱을 조작하기 전에는 사용자 확인 카드를 받는다.
     // 판정 근거는 모델이 준 값이 아니라 폰이 보고한 최상위 패키지명이다
+    // 공용 폰은 관제탑 열쇠를 받은 뒤에만 조작한다(결제 승인·사람·하네스와 부딪치지 않게)
+    if (write && ctx.lease) {
+      const refused = await ctx.lease(serial, '앱 AI 폰 조작')
+      if (refused) return { ok: false, message: refused }
+    }
     if (write && ctx.mode === 'guard') {
       const app = (await screen()).app
       if (PAYMENT_PACKAGES.includes(app)) {
@@ -448,6 +458,11 @@ export interface PayToolRequest {
   methodLabel: string
   /** 결제 앱 안에서 고를 카드 이름의 일부(예: "현대") */
   card?: string
+  /**
+   * 롯데카드 로카페이만: 결제 비밀번호를 읽을 키마스터 결제 수단 항목.
+   * 'lottecard' = LOCA Professional 1832, 'other' = 결제 수단 '기타' = SKYPASS롯데 플래티넘 체크카드 7053
+   */
+  vaultProvider?: 'lottecard' | 'other'
   /** 결제 앱 자체의 키마스터 계정(네이버페이면 naver.com 계정)의 아이디 또는 라벨 */
   payAccount?: string
   /** 웹 결제창이 보여 준 숫자코드(롯데카드 앱카드 7자리) — 앱의 코드 입력 화면에 친다 */
@@ -457,6 +472,16 @@ export interface PayToolRequest {
    * 실기에서 키패드 자동 입력이 되는지만 보고 결제는 하지 않는다
    */
   dryRunDigits?: number
+  /**
+   * 폰 관제탑 열쇠를 이미 쥔 바깥 호출(무신사머니 상품권 등)의 주인 이름.
+   * 주면 그 열쇠를 같이 쓴다 — 안 주면 결제 승인이 스스로 열쇠를 받는다(바깥 열쇠를 기다리다 막히지 않게)
+   */
+  leaseOwner?: string
+  /**
+   * 결제 승인할 폰 시리얼(무신사머니 상품권 채우기 --phone 등 하네스 스크립트만).
+   * 주면 계정 담당 폰 대신 이 폰에서만 승인한다 — 다른 폰으로 채울 때 임성희폰 작업을 안 멈추게(2026-12-01)
+   */
+  phoneSerial?: string
 }
 
 export interface PayToolContext {
@@ -491,6 +516,15 @@ export function createPayTool(ctx: PayToolContext): PhoneTool {
           'part of the card name to pay with inside the pay app, e.g. "현대" for 현대카드 or "LOCA" for 롯데카드. ' +
             'The tool switches the selected card to it before paying and refuses (card-not-found) if the app has no such card.'
         ),
+      vaultProvider: z
+        .enum(['lottecard', 'other'])
+        .optional()
+        .describe(
+          'lottecard only: which KeyMaster payment-method item of the 롯데카드 account to use - ' +
+            'lottecard = LOCA Professional 1832, other = KeyMaster payment method \'기타\' = SKYPASS 카드 ' +
+            '(SKYPASS롯데 플래티넘 체크카드 7053). The tool swipes to that card and types that item\'s password. ' +
+            'Refuses (card-not-found) if card points to the other card.'
+        ),
       dryRunDigits: z
         .number()
         .int()
@@ -508,6 +542,20 @@ export function createPayTool(ctx: PayToolContext): PhoneTool {
         .describe(
           'lottecard only: the numeric code (7 digits) shown in the PC card window (sps.lottecard.co.kr) — ' +
             'the tool types it into the LOCA Pay code screen on the phone. Not a password.'
+        ),
+      leaseOwner: z
+        .string()
+        .max(120)
+        .optional()
+        .describe(
+          'Phone arbiter lease owner that the external caller already holds for this phone. Harness scripts only - models must not pass it.'
+        ),
+      phoneSerial: z
+        .string()
+        .max(80)
+        .optional()
+        .describe(
+          'Serial of the phone to approve on instead of the account phone. Harness scripts only - models must not pass it.'
         ),
       payAccount: z
         .string()
@@ -536,9 +584,12 @@ export function createPayTool(ctx: PayToolContext): PhoneTool {
           merchant: args.merchant,
           methodLabel: args.methodLabel,
           ...(args.card === undefined ? {} : { card: args.card }),
+          ...(args.vaultProvider === undefined ? {} : { vaultProvider: args.vaultProvider }),
           ...(args.dryRunDigits === undefined ? {} : { dryRunDigits: args.dryRunDigits }),
           ...(args.payAccount === undefined ? {} : { payAccount: args.payAccount }),
-          ...(args.code === undefined ? {} : { code: args.code })
+          ...(args.code === undefined ? {} : { code: args.code }),
+          ...(args.leaseOwner === undefined ? {} : { leaseOwner: args.leaseOwner }),
+          ...(args.phoneSerial === undefined ? {} : { phoneSerial: args.phoneSerial })
         })
         // 사유는 상태 이름뿐이다 — 화면 값은 담지 않는다(진행 로그는 실행기가 남긴다).
         // detail 은 실행기가 고른 덧붙임(계정 아이디 목록 등)이라 그대로 전한다

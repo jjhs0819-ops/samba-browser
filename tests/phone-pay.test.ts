@@ -20,13 +20,17 @@ import {
   findPayNotification,
   parseAppNotifications,
   checkPaymentGate,
+  isSecretScreen,
   nextPayState,
   runPayApproval,
   type PayRequest,
   type PayResult,
   type PayRunDeps,
   cardStep,
-  selectedCardOf
+  selectedCardOf,
+  swipeCardWant,
+  swipePairFromRequest,
+  swipeSelectedCard
 } from '../src/main/phone/pay'
 import { createPayTool, PAY_TOOL_NAME, PHONE_TOOL_NAMES } from '../src/main/agent/tools-phone'
 import { SAMBA_TOOL_NAMES } from '../src/main/agent/tools'
@@ -89,6 +93,8 @@ interface Harness {
   typed: string[]
   /** 뒤로 키를 누른 폰 목록(시험 입력 취소) */
   backs: string[]
+  /** 가로 쓸기(로카페이 카드 캐러셀) */
+  swipes: Array<{ from: { x: number; y: number }; to: { x: number; y: number } }>
   confirm: ReturnType<typeof vi.fn>
   tapPassword: ReturnType<typeof vi.fn>
   records: Array<{ kind: string; ok: boolean; dryRunDigits?: number }>
@@ -112,6 +118,7 @@ function harness(
   const screens = opts.screens ?? [screen('viva.republica.toss')]
   const taps: Array<[string, number, number]> = []
   const backs: string[] = []
+  const swipes: Harness['swipes'] = []
   const typed: string[] = []
   const records: Array<{ kind: string; ok: boolean; dryRunDigits?: number }> = []
   const notices: Array<{ message: string; hasImage: boolean }> = []
@@ -137,6 +144,9 @@ function harness(
       typeText: async (_serial, text) => {
         typed.push(text)
         return 'ok'
+      },
+      swipe: async (_serial, from, to) => {
+        swipes.push({ from, to })
       }
     },
     launchApp: vi.fn(async () => {}),
@@ -163,30 +173,93 @@ function harness(
     sleep: async () => {},
     tapPassword
   }
-  return { deps, screens, taps, backs, typed, confirm, tapPassword, records, notices, steps }
+  return { deps, screens, taps, backs, swipes, typed, confirm, tapPassword, records, notices, steps }
 }
 
 describe('롯데카드 앱카드(lottecard)', () => {
   const LC = PAY_PROVIDERS.lottecard
   const APP = 'com.lcacApp'
-  // 로카페이 홈: 카드 캐러셀(LOCA 1832 를 골라야 한다) + [숫자 코드]
-  const home = screen(APP, [
-    el(1, '', { contentDesc: '선택됨, SKYPASS롯데 플래티넘 체크카드 7053, 버튼' }),
-    el(2, '', { contentDesc: '선택됨, LOCA Professional 1832, 버튼' }),
-    el(3, '숫자 코드')
-  ])
+  // 로카페이 홈(실기 2026-11-30 uiautomator): 캐러셀 카드 순서 LOCA → SKYPASS → 모바일이즐.
+  // 세 카드 모두 desc 에 '선택됨' 이 붙어 있다 — 선택 카드는 tv_select_card_name + tv_select_card_number 로만 안다
+  const CARDS: Array<[string, string]> = [
+    ['LOCA Professional', '1832'],
+    ['SKYPASS롯데 플래티넘 체크카드', '7053'],
+    ['모바일이즐', '2818']
+  ]
+  const CARD_XS = [46, 360, 674]
+  const NUMBER_CODE = { x: 561, y: 727 }
+  const rid = (n: string): string => `com.lcacApp:id/${n}`
+  const lcHome = (selected: number): PhoneScreen => {
+    const views: PhoneElement[] = []
+    for (let slot = -1; slot <= 1; slot++) {
+      const card = CARDS[selected + slot]
+      if (!card) continue
+      const x = CARD_XS[slot + 1]
+      const y = slot === 0 ? 397 : 411
+      views.push(
+        el(40 + slot + 1, '', {
+          className: 'android.widget.FrameLayout',
+          resourceId: rid('c_card_root_view'),
+          contentDesc: `선택됨, ${card[0]} ${card[1]}, 버튼, 이용내역 보기`,
+          center: { x, y },
+          bounds: { l: x - 150, t: y - 90, r: x + 150, b: y + 90 }
+        })
+      )
+    }
+    return {
+      ...screen(APP, [
+        el(31, '로카페이', { clickable: false, resourceId: rid('tv_title') }),
+        el(32, CARDS[selected][0], { clickable: false, resourceId: rid('tv_select_card_name') }),
+        el(33, CARDS[selected][1], { clickable: false, resourceId: rid('tv_select_card_number') }),
+        ...views,
+        el(35, '현장결제', { resourceId: rid('tv_offline_pay') }),
+        el(36, 'QR스캔', { resourceId: rid('tv_qr_pay') }),
+        el(37, '숫자 코드', {
+          resourceId: rid('tv_number_code_pay'),
+          center: NUMBER_CODE,
+          bounds: { l: 480, t: 690, r: 640, b: 764 }
+        })
+      ]),
+      height: 1500
+    }
+  }
+  const home = lcHome(0)
+  /** 카드 그림(c_card_root_view)을 누른 적이 있는가 — 누르면 이용내역 웹뷰가 열린다 */
+  const tappedCardView = (h: Harness): boolean =>
+    h.taps.some(([, x, y]) => CARD_XS.includes(x) && (y === 397 || y === 411))
   // 숫자코드 화면: 안내 문구 + 키패드 뷰(눌러야 키패드가 뜬다)
   const codeIntro = screen(APP, [
     el(4, '숫자코드 입력', { clickable: false }),
     el(5, 'PC 화면의 숫자코드를 입력해주세요.', { clickable: false }),
     el(6, '', { contentDesc: '숫자코드(7자리) 입력 키패드, 버튼' })
   ])
-  // 섞인 보안 키패드(contentDesc 숫자) + [입력완료]
+  // 숫자코드 키패드 화면(실기 2026-11-30 덤프): 제목 '숫자코드 입력' + 자리 표시 동그라미 circle_password_btn 7개
+  // (resource-id 때문에 isSecret 로 잡힌다 — 이것 때문에 비밀번호 화면으로 오판했다) + 섞인 키패드(desc 0~9·삭제·입력완료)
   const digits = ['2', '8', '6', '9', '7', '3', '1', '4', '0', '5']
   const codeKeypad = screen(APP, [
-    el(7, '숫자코드 입력', { clickable: false }),
-    ...digits.map((d, i) => el(10 + i, '', { contentDesc: d })),
-    el(30, '', { contentDesc: '입력완료' })
+    el(1, '', { className: 'android.view.ViewGroup', clickable: false, resourceId: rid('cl_root_view') }),
+    el(2, '', {
+      className: 'android.widget.RelativeLayout',
+      clickable: false,
+      resourceId: rid('transKeypad_main')
+    }),
+    el(7, '숫자코드 입력', {
+      className: 'android.widget.TextView',
+      clickable: false,
+      resourceId: rid('input_auth_title')
+    }),
+    ...Array.from({ length: 7 }, (_, k) =>
+      el(50 + k, '', {
+        resourceId: rid('circle_password_btn'),
+        clickable: false,
+        isSecret: true,
+        center: { x: 100 + k * 70, y: 300 },
+        bounds: { l: 80 + k * 70, t: 280, r: 120 + k * 70, b: 320 }
+      })
+    ),
+    ...digits.map((d, i) => el(10 + i, '', { className: 'android.widget.ImageView', contentDesc: d })),
+    el(29, '', { className: 'android.widget.ImageView', contentDesc: '삭제' }),
+    el(30, '', { className: 'android.widget.ImageView', contentDesc: '입력완료' })
   ])
   const password = screen(APP, [
     el(8, '결제 비밀번호 6자리', { clickable: false }),
@@ -194,32 +267,364 @@ describe('롯데카드 앱카드(lottecard)', () => {
   ])
   const done = screen(APP, [el(10, '결제가 완료되었습니다', { clickable: false })])
 
-  it('LOCA 1832 → 숫자 코드 → 키패드 뷰 → 코드 자리 누르기 → 입력완료 → 결제 비밀번호 → 완료(appOnly)', async () => {
-    const h = harness({ screens: [home, home, codeIntro, codeKeypad, codeKeypad, password, done] })
-    // 코드 키패드는 화면에서 읽는다(안내 화면엔 키패드가 없다) — 비밀번호 키패드만 시험용 배치
+  const withCodeKeypad = (h: Harness): void => {
+    // 코드 키패드는 화면에서 읽는다(안내 화면엔 키패드가 없다) — 비밀번호 키패드만 시험용 배치.
+    // 숫자코드 화면에도 비밀 칸(circle_password_btn)이 있으니 isSecret 가 아니라 제목 글자로 가른다
     h.deps.keypad.fromUiTree = (s) =>
-      s.elements.some((e) => e.isSecret) ? fullLayout : keypadFromUiTree(s)
+      s.elements.some((e) => e.text.includes('숫자코드')) ? keypadFromUiTree(s) : fullLayout
+  }
+  /** 코드 입력 뒤 [입력완료]를 누르기까지: 코드 친 화면 + 남아 있는 화면 3번(3번째에 누름) */
+  const codeThenDone = [codeKeypad, codeKeypad, codeKeypad, codeKeypad]
+
+  it('LOCA 가 이미 선택돼 있으면 쓸지 않고 숫자 코드 → 키패드 뷰 → 코드 → 입력완료 → 결제 비밀번호 → 완료(appOnly)', async () => {
+    const h = harness({ screens: [home, codeIntro, ...codeThenDone, password, done] })
+    withCodeKeypad(h)
     const r = await runPayApproval(h.deps, request({ provider: 'lottecard', code: '7826101' }))
     expect(r).toEqual({ ok: true })
+    expect(h.swipes).toEqual([])
+    expect(tappedCardView(h)).toBe(false)
+    // 경로: 숫자 코드(561,727) → 키패드 뷰(6)
+    expect(h.taps[0].slice(1)).toEqual([NUMBER_CODE.x, NUMBER_CODE.y])
     const ys = h.taps.map((t) => t[2])
-    // 경로: LOCA(2) → 숫자 코드(3) → 키패드 뷰(6)
-    expect(ys.slice(0, 3)).toEqual([230, 330, 630])
+    expect(ys[1]).toBe(630)
     // 코드 7826101 자리를 키패드 배치대로: 7→id14, 8→11, 2→10, 6→12, 1→16, 0→18, 1→16
-    expect(ys.slice(3, 10)).toEqual([1430, 1130, 1030, 1230, 1630, 1830, 1630])
+    expect(ys.slice(2, 9)).toEqual([1430, 1130, 1030, 1230, 1630, 1830, 1630])
     // 그다음 [입력완료](30)
-    expect(ys[10]).toBe(3030)
+    expect(ys[9]).toBe(3030)
     expect(h.typed).toEqual([])
     expect(h.tapPassword).toHaveBeenCalledTimes(1)
     expect(h.tapPassword.mock.calls[0][0]).toMatchObject({ provider: 'lottecard' })
+    expect(h.steps.some((s) => s.label.includes('LOCA Professional 1832'))).toBe(true)
+  })
+
+  it('cardHint 가 지금 선택된 카드(SKYPASS)면 쓸지 않고 숫자 코드를 누른다', async () => {
+    for (const hint of ['SKYPASS', '7053', 'SKYPASS롯데 플래티넘 체크카드 7053', 'skypass 롯데']) {
+      const h = harness({ screens: [lcHome(1), codeIntro] })
+      await runPayApproval(h.deps, request({ provider: 'lottecard', code: '7826101', cardHint: hint }))
+      expect(h.swipes).toEqual([])
+      expect(h.taps[0].slice(1)).toEqual([NUMBER_CODE.x, NUMBER_CODE.y])
+      expect(tappedCardView(h)).toBe(false)
+    }
+  })
+
+  it('cardHint 가 없으면 LOCA Professional 1832 — SKYPASS 가 선택돼 있으면 왼쪽 카드로 쓴 뒤 숫자 코드', async () => {
+    const h = harness({ screens: [lcHome(1), lcHome(0), codeIntro] })
+    await runPayApproval(h.deps, request({ provider: 'lottecard', code: '7826101' }))
+    // 왼쪽 카드를 가운데로: 손가락 왼→오(720 폭 기준 216 → 518), 높이는 가운데 카드 y
+    expect(h.swipes).toEqual([{ from: { x: 216, y: 397 }, to: { x: 518, y: 397 } }])
+    expect(h.taps[0].slice(1)).toEqual([NUMBER_CODE.x, NUMBER_CODE.y])
+    expect(tappedCardView(h)).toBe(false)
+  })
+
+  it('카드사 이름뿐인 지시("롯데카드")는 기본 카드(LOCA 1832)로 본다', async () => {
+    const h = harness({ screens: [lcHome(1), lcHome(0), codeIntro] })
+    await runPayApproval(
+      h.deps,
+      request({ provider: 'lottecard', code: '7826101', cardHint: '롯데카드' })
+    )
+    expect(h.swipes).toHaveLength(1)
+    expect(h.swipes[0].from.x).toBeLessThan(h.swipes[0].to.x)
+  })
+
+  it('오른쪽 카드(모바일이즐 2818)를 원하면 오→왼으로 쓴다', async () => {
+    const h = harness({ screens: [lcHome(1), lcHome(2), codeIntro] })
+    await runPayApproval(h.deps, request({ provider: 'lottecard', code: '7826101', cardHint: '2818' }))
+    expect(h.swipes).toEqual([{ from: { x: 518, y: 397 }, to: { x: 216, y: 397 } }])
+    expect(h.taps[0].slice(1)).toEqual([NUMBER_CODE.x, NUMBER_CODE.y])
+  })
+
+  it('두 칸 떨어진 카드는 두 번 쓴다(LOCA → SKYPASS → 모바일이즐)', async () => {
+    const h = harness({ screens: [lcHome(0), lcHome(1), lcHome(2), codeIntro] })
+    await runPayApproval(
+      h.deps,
+      request({ provider: 'lottecard', code: '7826101', cardHint: '모바일이즐' })
+    )
+    expect(h.swipes).toHaveLength(2)
+    expect(h.swipes.every((s) => s.from.x > s.to.x)).toBe(true)
+    expect(h.taps[0].slice(1)).toEqual([NUMBER_CODE.x, NUMBER_CODE.y])
+  })
+
+  it('원하는 카드가 없으면 쓸기 상한(6회) 뒤 card-not-found — 숫자 코드도 카드 그림도 누르지 않는다', async () => {
+    const h = harness({ screens: [lcHome(1)] })
+    const r = await runPayApproval(
+      h.deps,
+      request({ provider: 'lottecard', code: '7826101', cardHint: '현대 9999' })
+    )
+    expect(r.ok).toBe(false)
+    expect(r.reason).toBe('card-not-found')
+    expect(h.swipes).toHaveLength(6)
+    // 안 보이는 카드: 먼저 오른쪽, 선택 카드가 그대로면(끝) 한 번 방향을 뒤집는다
+    expect(h.swipes[0].from.x).toBeGreaterThan(h.swipes[0].to.x)
+    expect(h.swipes[1].from.x).toBeLessThan(h.swipes[1].to.x)
+    expect(h.taps).toEqual([])
+    expect(h.tapPassword).not.toHaveBeenCalled()
+  })
+
+  it('쓸기를 못 하는 실행기면 card-not-found(다른 카드로 결제하지 않는다)', async () => {
+    const h = harness({ screens: [lcHome(1)] })
+    delete h.deps.phones.swipe
+    const r = await runPayApproval(h.deps, request({ provider: 'lottecard', code: '7826101' }))
+    expect(r.reason).toBe('card-not-found')
+    expect(h.taps).toEqual([])
+  })
+
+  it('선택 카드 글자를 못 읽는 화면(이용내역 웹뷰 등)에서는 아무것도 누르지 않는다 — 숫자코드 키패드가 보여도', async () => {
+    const webview = screen(APP, [el(50, '', { resourceId: rid('webview_other') })])
+    const h = harness({ screens: [webview, codeKeypad] })
+    h.deps.keypad.fromUiTree = (s) => keypadFromUiTree(s)
+    const r = await runPayApproval(h.deps, request({ provider: 'lottecard', code: '7826101' }))
+    expect(r.reason).toBe('stuck')
+    expect(h.taps).toEqual([])
+    expect(h.swipes).toEqual([])
+    expect(h.tapPassword).not.toHaveBeenCalled()
+  })
+
+  // --- 숫자코드 화면 ≠ 결제 비밀번호 화면(실기 2026-11-30: 코드 7칸 중 6칸에 결제 비밀번호가 눌림) ---------------
+
+  /** 비밀번호 입력이 불렸을 때까지 누른 탭 수를 남긴다 */
+  const trackPasswordAt = (h: Harness): number[] => {
+    const at: number[] = []
+    h.tapPassword.mockImplementation(async () => {
+      at.push(h.taps.length)
+      return 'ok'
+    })
+    return at
+  }
+  const CODE_YS = [1430, 1130, 1030, 1230, 1630, 1830, 1630]
+  const DONE_Y = 3030
+
+  it('숫자코드 화면은 캡처 차단 판정(isSecretScreen)은 그대로 비밀 화면이다', () => {
+    expect(isSecretScreen(codeKeypad, LC)).toBe(true)
+  })
+
+  it('① 자리 표시 동그라미(isSecret)가 있는 숫자코드 화면에서 결제 비밀번호가 아니라 코드 7자리를 누른다', async () => {
+    const h = harness({ screens: [home, codeKeypad, password, done] })
+    withCodeKeypad(h)
+    const vaultGet = vi.fn(() => ({ value: '149072' }))
+    h.deps.vault.getPaymentSecretForFill = vaultGet
+    const at = trackPasswordAt(h)
+    await runPayApproval(h.deps, request({ provider: 'lottecard', code: '7826101' }))
+    const ys = h.taps.map((t) => t[2])
+    expect(ys[0]).toBe(NUMBER_CODE.y)
+    expect(ys.slice(1, 8)).toEqual(CODE_YS)
+    // 비밀번호는 코드 7자리를 다 누른 뒤에야(코드 화면이 사라진 뒤) 한 번 — 그 전엔 금고 조회도 없다
+    expect(at).toEqual([8])
+    expect(vaultGet).not.toHaveBeenCalled()
+    expect(h.steps.some((s) => s.label === '결제창 숫자코드 입력')).toBe(true)
+  })
+
+  it('② 코드를 넣은 뒤 숫자코드 화면이 계속 남아 있으면 비밀번호를 누르지 않고 기다리다 stuck', async () => {
+    const h = harness({ screens: [home, codeKeypad] })
+    withCodeKeypad(h)
+    const r = await runPayApproval(h.deps, request({ provider: 'lottecard', code: '7826101' }))
+    expect(r.reason).toBe('stuck')
+    expect(h.tapPassword).not.toHaveBeenCalled()
+    const ys = h.taps.map((t) => t[2])
+    expect(ys.slice(1, 8)).toEqual(CODE_YS)
+    // ③ 남아 있는 동안 [입력완료]는 한 번만
+    expect(ys.filter((y) => y === DONE_Y)).toHaveLength(1)
+    expect(ys).toHaveLength(9)
+  })
+
+  it('③ [입력완료]는 코드 화면이 2폴링 넘게 남을 때만 — 2폴링 안에 넘어가면 누르지 않는다', async () => {
+    const quick = harness({ screens: [home, codeKeypad, codeKeypad, codeKeypad, password, done] })
+    withCodeKeypad(quick)
+    expect(
+      await runPayApproval(quick.deps, request({ provider: 'lottecard', code: '7826101' }))
+    ).toEqual({ ok: true })
+    expect(quick.taps.map((t) => t[2])).not.toContain(DONE_Y)
+
+    const slow = harness({ screens: [home, ...codeThenDone, codeKeypad, password, done] })
+    withCodeKeypad(slow)
+    const at = trackPasswordAt(slow)
+    expect(
+      await runPayApproval(slow.deps, request({ provider: 'lottecard', code: '7826101' }))
+    ).toEqual({ ok: true })
+    const ys = slow.taps.map((t) => t[2])
+    // 숫자 코드 → 코드 7자리 → (2폴링 대기) → 입력완료 한 번 → (남아 있어도 다시 안 누름) → 비밀번호
+    expect(ys).toEqual([NUMBER_CODE.y, ...CODE_YS, DONE_Y])
+    expect(at).toEqual([9])
+  })
+
+  it('④ 코드 뒤 비밀번호 화면(codeHint 글자 없음)에서 other 항목으로 비밀번호를 누르고 완료', async () => {
+    const h = harness({ screens: [lcHome(1), ...codeThenDone, password, done] })
+    withCodeKeypad(h)
+    const at = trackPasswordAt(h)
+    const r = await runPayApproval(
+      h.deps,
+      request({ provider: 'lottecard', code: '7826101', vaultProvider: 'other' })
+    )
+    expect(r).toEqual({ ok: true })
+    expect(h.swipes).toEqual([])
+    expect(h.tapPassword).toHaveBeenCalledTimes(1)
+    expect(h.tapPassword.mock.calls[0][0]).toMatchObject({ provider: 'other', accountId: 7 })
+    expect(at).toEqual([9])
+  })
+
+  it('⑤ dryRunDigits 를 줘도 숫자코드는 전부 넣고, 비밀번호만 일부 누른 뒤 취소한다', async () => {
+    const h = harness({ screens: [home, codeKeypad, password, password] })
+    withCodeKeypad(h)
+    const r = await runPayApproval(
+      h.deps,
+      request({ provider: 'lottecard', code: '7826101', dryRunDigits: 2 })
+    )
+    expect(r.ok).toBe(false)
+    expect(r.reason).toBe('dry-run')
+    expect(h.taps.map((t) => t[2]).slice(1, 8)).toEqual(CODE_YS)
+    expect(h.tapPassword).toHaveBeenCalledTimes(1)
+    expect(h.tapPassword.mock.calls[0][0]).toMatchObject({ maxDigits: 2 })
+    expect(h.backs).toEqual([SERIAL])
   })
 
   it('코드 키패드가 떴는데 요청에 code 가 없으면 아무것도 누르지 않고 code-missing', async () => {
-    const h = harness({ screens: [codeKeypad] })
+    // 홈의 [숫자 코드]·키패드 뷰는 누르지만, 코드 자리는 하나도 누르지 않는다
+    const h = harness({ screens: [home, codeKeypad] })
     h.deps.keypad.fromUiTree = (s) => keypadFromUiTree(s)
     const r = await runPayApproval(h.deps, request({ provider: 'lottecard' }))
     expect(r.ok).toBe(false)
     expect(r.reason).toBe('code-missing')
-    expect(h.taps).toEqual([])
+    expect(h.taps).toEqual([[SERIAL, NUMBER_CODE.x, NUMBER_CODE.y]])
+  })
+
+  it('swipeCardWant·swipeSelectedCard', () => {
+    const sw = LC.swipeCard
+    expect(sw).toBeDefined()
+    if (!sw) return
+    expect(swipeCardWant(sw, undefined)).toBe('LOCA Professional 1832')
+    expect(swipeCardWant(sw, '  ')).toBe('LOCA Professional 1832')
+    expect(swipeCardWant(sw, '롯데')).toBe('LOCA Professional 1832')
+    expect(swipeCardWant(sw, 'SKYPASS')).toBe('SKYPASS')
+    expect(swipeSelectedCard(lcHome(1), sw)).toBe('SKYPASS롯데 플래티넘 체크카드 7053')
+    expect(swipeSelectedCard(codeIntro, sw)).toBeNull()
+    // 경로 첫 단계는 카드 그림이 아니라 [숫자 코드]다
+    expect(LC.appPath?.[0].test('숫자 코드')).toBe(true)
+    expect(LC.appPath?.some((re) => re.test('선택됨, LOCA Professional 1832, 버튼'))).toBe(false)
+  })
+
+  // --- 카드 ↔ 금고 결제 수단 짝(사장님 2026-11-30: 결제 수단 '기타' = SKYPASS 카드) ---------------
+
+  /** LOCA 가 선택된 홈 → SKYPASS 로 쓸기 → 숫자코드 → 결제 비밀번호 → 완료 */
+  const skypassScreens = (): PhoneScreen[] => [
+    lcHome(0),
+    lcHome(1),
+    codeIntro,
+    codeKeypad,
+    codeKeypad,
+    password,
+    done
+  ]
+
+  it('a) vaultProvider=other 면 SKYPASS 7053 으로 쓸어 고르고 금고 결제 수단 other 로 비밀번호를 누른다', async () => {
+    const h = harness({ screens: skypassScreens() })
+    withCodeKeypad(h)
+    const r = await runPayApproval(
+      h.deps,
+      request({ provider: 'lottecard', code: '7826101', vaultProvider: 'other' })
+    )
+    expect(r).toEqual({ ok: true })
+    // LOCA(왼쪽) → SKYPASS(오른쪽 카드를 가운데로): 손가락 오→왼 한 번
+    expect(h.swipes).toEqual([{ from: { x: 518, y: 397 }, to: { x: 216, y: 397 } }])
+    expect(tappedCardView(h)).toBe(false)
+    expect(h.tapPassword).toHaveBeenCalledTimes(1)
+    expect(h.tapPassword.mock.calls[0][0]).toMatchObject({ provider: 'other', accountId: 7 })
+    // 어느 카드·어느 결제 수단 항목인지 진행 로그 한 줄
+    expect(
+      h.steps.some(
+        (s) => s.label.includes('SKYPASS롯데 플래티넘 체크카드 7053') && s.label.includes('기타(other)')
+      )
+    ).toBe(true)
+  })
+
+  it('b) vaultProvider 없이 card=SKYPASS 면 SKYPASS 짝 — 비밀번호도 other 항목', async () => {
+    for (const hint of ['SKYPASS', '7053', 'SKYPASS롯데 플래티넘 체크카드 7053']) {
+      const h = harness({ screens: skypassScreens() })
+      withCodeKeypad(h)
+      const r = await runPayApproval(
+        h.deps,
+        request({ provider: 'lottecard', code: '7826101', cardHint: hint })
+      )
+      expect(r).toEqual({ ok: true })
+      expect(h.swipes).toHaveLength(1)
+      expect(h.tapPassword.mock.calls[0][0]).toMatchObject({ provider: 'other' })
+    }
+  })
+
+  it('b) card=LOCA 나 vaultProvider=lottecard 는 기본 짝(LOCA 1832·lottecard 항목)', async () => {
+    const cases: Array<Partial<PayRequest>> = [{ cardHint: 'LOCA' }, { vaultProvider: 'lottecard' }]
+    for (const over of cases) {
+      const h = harness({ screens: [lcHome(1), lcHome(0), codeIntro, codeKeypad, codeKeypad, password, done] })
+      withCodeKeypad(h)
+      const r = await runPayApproval(
+        h.deps,
+        request({ provider: 'lottecard', code: '7826101', ...over })
+      )
+      expect(r).toEqual({ ok: true })
+      // SKYPASS → LOCA(왼쪽 카드를 가운데로)
+      expect(h.swipes).toEqual([{ from: { x: 216, y: 397 }, to: { x: 518, y: 397 } }])
+      expect(h.tapPassword.mock.calls[0][0]).toMatchObject({ provider: 'lottecard' })
+    }
+  })
+
+  it('c) 둘 다 없으면 지금 동작 그대로 — LOCA 1832, lottecard 항목', async () => {
+    const h = harness({ screens: [home, codeIntro, codeKeypad, codeKeypad, password, done] })
+    withCodeKeypad(h)
+    const r = await runPayApproval(h.deps, request({ provider: 'lottecard', code: '7826101' }))
+    expect(r).toEqual({ ok: true })
+    expect(h.swipes).toEqual([])
+    expect(h.tapPassword.mock.calls[0][0]).toMatchObject({ provider: 'lottecard' })
+    expect(h.steps.some((s) => s.label.includes('롯데카드(lottecard)'))).toBe(true)
+  })
+
+  it('짝 밖의 카드(모바일이즐 2818)는 cardHint 대로 고르고 금고 결제 수단은 넘어온 값', async () => {
+    const h = harness({ screens: [lcHome(1), lcHome(2), codeIntro] })
+    await runPayApproval(
+      h.deps,
+      request({ provider: 'lottecard', code: '7826101', cardHint: '2818', vaultProvider: 'lottecard' })
+    )
+    expect(h.swipes).toEqual([{ from: { x: 518, y: 397 }, to: { x: 216, y: 397 } }])
+    expect(h.taps[0].slice(1)).toEqual([NUMBER_CODE.x, NUMBER_CODE.y])
+  })
+
+  it('d) vaultProvider 와 card 가 서로 다른 짝이면 앱을 열지 않고 card-not-found(detail)', async () => {
+    const cases = [
+      { vaultProvider: 'lottecard' as const, cardHint: 'SKYPASS' },
+      { vaultProvider: 'other' as const, cardHint: 'LOCA Professional 1832' }
+    ]
+    for (const over of cases) {
+      const h = harness({ screens: [lcHome(0)] })
+      const r = await runPayApproval(
+        h.deps,
+        request({ provider: 'lottecard', code: '7826101', ...over })
+      )
+      expect(r.ok).toBe(false)
+      expect(r.reason).toBe('card-not-found')
+      expect(r.detail).toContain('vaultProvider')
+      expect(h.confirm).not.toHaveBeenCalled()
+      expect(h.deps.launchApp).not.toHaveBeenCalled()
+      expect(h.taps).toEqual([])
+      expect(h.swipes).toEqual([])
+      expect(h.tapPassword).not.toHaveBeenCalled()
+    }
+  })
+
+  it('swipePairFromRequest·swipePairForAccount', () => {
+    const sw = LC.swipeCard
+    if (!sw) throw new Error('swipeCard 없음')
+    const loca = { card: 'LOCA Professional 1832', vaultProvider: 'lottecard' }
+    const sky = { card: 'SKYPASS롯데 플래티넘 체크카드 7053', vaultProvider: 'other' }
+    expect(swipePairFromRequest(sw, 'other', undefined)).toEqual({ kind: 'pair', pair: sky })
+    expect(swipePairFromRequest(sw, undefined, 'skypass 롯데')).toEqual({ kind: 'pair', pair: sky })
+    expect(swipePairFromRequest(sw, 'other', '7053')).toEqual({ kind: 'pair', pair: sky })
+    expect(swipePairFromRequest(sw, undefined, '1832')).toEqual({ kind: 'pair', pair: loca })
+    // 카드사 이름뿐·짝 밖의 카드·빈 값은 요청만으로 못 정한다
+    expect(swipePairFromRequest(sw, undefined, '롯데카드')).toEqual({ kind: 'none' })
+    expect(swipePairFromRequest(sw, undefined, '모바일이즐')).toEqual({ kind: 'none' })
+    expect(swipePairFromRequest(sw, undefined, undefined)).toEqual({ kind: 'none' })
+    expect(swipePairFromRequest(sw, 'lottecard', 'SKYPASS').kind).toBe('conflict')
+    // 짝이 없는 결제 수단
+    expect(swipePairFromRequest(sw, 'toss', undefined).kind).toBe('conflict')
+    // 짝 순서: 기본(lottecard) 먼저 — 계정 항목으로 정할 때(c) 이 순서로 본다
+    expect(sw.pairs?.map((p) => p.vaultProvider)).toEqual(['lottecard', 'other'])
   })
 
   it('매핑·계정 호스트가 있다', () => {
@@ -362,6 +767,42 @@ describe('runPayApproval', () => {
     expect(h.tapPassword.mock.calls[0][0]).toMatchObject({ provider: 'alipay' })
   })
 
+  it('淘宝 안에 뜬 알리페이 결제창이 앞에 있으면 알리페이 앱을 다시 열지 않는다', async () => {
+    // 실기 2026-10-07: 淘宝 결제창(MspContainerActivity)은 com.taobao.taobao 안에서 뜬다 — 알리페이 앱을 열면 가려져 stuck
+    const tb = 'com.taobao.taobao'
+    const h = harness({
+      screens: [
+        screen(tb, [el(2, 'CVV를 입력하세요', { clickable: false })]),
+        screen(tb, [el(2, 'CVV를 입력하세요', { clickable: false })]),
+        screen(tb, [el(3, '결제 성공', { clickable: false })]),
+        screen(tb, [el(3, '결제 성공', { clickable: false })])
+      ],
+      webSuccess: false
+    })
+    const r = await runPayApproval(h.deps, request({ provider: 'alipay' }))
+
+    expect(r).toEqual({ ok: true })
+    expect(h.deps.launchApp).not.toHaveBeenCalled()
+  })
+
+  it('淘宝 알리페이 결제창은 중국어 글자와 숫자 키패드로 비밀 화면을 알아보고, 제목의 支付成功 안내에 속지 않는다', () => {
+    const tb = 'com.taobao.taobao'
+    const digits = '1234567890'.split('').map((d, i) => el(10 + i, d, { clickable: true }))
+    const pw = screen(tb, [
+      el(1, '支付成功得15积分', { clickable: false }),
+      el(2, '订单金额', { clickable: false }),
+      ...digits
+    ])
+    expect(isSecretScreen(pw, PAY_PROVIDERS.alipay)).toBe(true)
+    expect(nextPayState('await_app', pw, PAY_PROVIDERS.alipay).state).toBe('password')
+    // 키패드 없는 결제 완료 화면은 비밀 화면이 아니다
+    const done = screen(tb, [
+      el(1, '支付成功', { clickable: false }),
+      el(2, '订单金额', { clickable: false })
+    ])
+    expect(isSecretScreen(done, PAY_PROVIDERS.alipay)).toBe(false)
+  })
+
   it('결제앱에 맞는 금고 결제 수단을 비밀번호 입력기에 넘긴다', async () => {
     const h = harness({ screens: okScreens })
     await runPayApproval(h.deps, request({ provider: 'toss' }))
@@ -369,6 +810,14 @@ describe('runPayApproval', () => {
     expect(h.tapPassword).toHaveBeenCalledTimes(1)
     // 계정의 결제 비밀번호 아무거나가 아니라 이 앱(토스)의 항목만 읽게 좁혀 넘긴다
     expect(h.tapPassword.mock.calls[0][0]).toMatchObject({ provider: 'toss', accountId: 7 })
+  })
+
+  it('롯데카드 밖의 결제앱은 vaultProvider 를 받아도 무시한다(토스 항목 그대로)', async () => {
+    const h = harness({ screens: okScreens })
+    await runPayApproval(h.deps, request({ provider: 'toss', vaultProvider: 'other' }))
+    expect(h.tapPassword.mock.calls[0][0]).toMatchObject({ provider: 'toss' })
+    // 카드·결제 수단 로그 줄은 롯데카드에서만
+    expect(h.steps.some((s) => s.label.includes('금고 결제 수단'))).toBe(false)
   })
 
   it('어느 결제 비밀번호인지 좁히지 못하면 password-ambiguous 로 멈춘다', async () => {

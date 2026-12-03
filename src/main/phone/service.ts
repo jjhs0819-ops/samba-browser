@@ -97,7 +97,7 @@ export class PhoneService {
     return this.devices.connectWifi(address)
   }
 
-  async pairWifi(address: string, code: string): Promise<{ ok: boolean; message: string }> {
+  async pairWifi(address: string, code: string): Promise<{ ok: boolean; message: string; connected?: boolean }> {
     // 직접 페어링한다는 건 그 폰을 다시 쓰겠다는 뜻이다 — 지운 폰 목록을 비우고 찾는다
     this.clearIgnored()
     return this.devices.pairWifi(address, code)
@@ -174,6 +174,8 @@ export class PhoneService {
 
   assign(accountId: number, phoneId: number | null): void {
     this.deps.repo.assignAccount(accountId, phoneId)
+    // 다른 창의 계정 화면도 새 담당 폰을 다시 읽도록 알린다
+    this.deps.emit(this.devices.list())
   }
 
   /** 계정의 담당 폰 id. 고르지 않았으면 null — 화면이 저장된 선택을 다시 보여 주는 데 쓴다 */

@@ -63,6 +63,16 @@ export interface PayProviderSpec {
    * 다른 앱(得物)이 띄운 결제창처럼 이미 앞에 떠 있으면 앱을 다시 열지 않는다 — 다시 열면 결제창이 앱 홈에 가린다
    */
   keepIfForeground?: boolean
+  /**
+   * 이 결제창을 자기 프로세스 안에 품은 다른 앱의 패키지(淘宝: 알리페이 SDK 결제창이 com.taobao.taobao 안에서 뜬다).
+   * 그 앱이 앞에 있어도 알리페이 화면으로 본다 — 알리페이 앱을 따로 열면 결제창이 가려져 'stuck' 이 된다(실기 2026-10-07)
+   */
+  hostPackages?: string[]
+  /**
+   * 숫자 키패드(0~9)가 함께 보일 때만 비밀 화면으로 보는 글자 — 淘宝 안의 알리페이 결제창은 중국어('订单金额'·'国际卡手续费')라
+   * passwordHint 에 안 걸리고, 제목 '支付成功得15积分'(적립 안내)이 successHint 에 걸려 비밀번호도 안 넣고 ok 로 끝났다(실기 2026-10-07)
+   */
+  keypadSecretHint?: RegExp
   /** 웹 결제창 없이 앱 안에서 끝나는 결제(식화·得物 → 알리페이) — 웹 성공 확인을 하지 않는다 */
   appOnly?: boolean
   /**
@@ -88,6 +98,36 @@ export interface PayProviderSpec {
   codeHint?: RegExp
   /** 딥링크 대신 이 액티비티를 바로 띄운다(롯데카드 로카페이: 앱 홈의 [PAY] 아이콘에 접근성 글자가 없다) */
   launchActivity?: string
+  /**
+   * 가로로 쓸어서 고르는 카드 캐러셀(롯데카드 로카페이 홈). 있으면 appPath·숫자코드보다 먼저 선택 카드를 맞춘다 —
+   * 카드 그림을 누르면 선택이 아니라 이용내역 웹뷰가 열린다(실기 2026-11-30)
+   */
+  swipeCard?: SwipeCardSpec
+}
+
+/** 쓸어서 고르는 카드 캐러셀의 화면 표식(resource-id 끝 이름) */
+export interface SwipeCardSpec {
+  /** cardHint 가 없을 때 고를 카드(공백 무시 부분 일치) */
+  default: string
+  /** 지금 가운데(선택된) 카드 이름 글자 */
+  selectedNameId: string
+  /** 지금 가운데(선택된) 카드 끝 4자리 */
+  selectedNumberId: string
+  /** 캐러셀의 카드 그림 하나하나(contentDesc 에 카드 이름이 있다 — 누르지 않는다, 방향만 본다) */
+  cardViewId: string
+  /** 카드사 이름만 적힌 지시("롯데", "롯데카드")는 특정 카드가 아니다 — 기본 카드로 본다 */
+  genericHint?: RegExp
+  /**
+   * 카드 ↔ 키마스터 결제 수단 항목 짝. 첫 짝이 기본이다. 짝이 정해지면 그 카드로 쓸어 고르고,
+   * 결제 비밀번호도 그 결제 수단 항목 것을 누른다(사장님 2026-11-30: 결제 수단 '기타' = SKYPASS 카드)
+   */
+  pairs?: SwipeCardPair[]
+}
+
+/** 쓸어서 고르는 카드와 그 카드의 결제 비밀번호가 저장된 금고 결제 수단 */
+export interface SwipeCardPair {
+  card: string
+  vaultProvider: PaymentProvider
 }
 
 export const PAY_PROVIDERS: Record<PayProvider, PayProviderSpec> = {
@@ -146,13 +186,17 @@ export const PAY_PROVIDERS: Record<PayProvider, PayProviderSpec> = {
     // 'PIN번호 결제' = 카드사(현대카드) 인증 화면에서 앱카드 대신 PIN 으로 간다(실기 2026-10-03 唯品会)
     // '다음' = 카드사 인증의 백신(V3) 확인 페이지에서 설치돼 있으니 넘어가는 버튼(실기 2026-10-03)
     // 영어 표시(알리페이 '일반버전'은 한국어가 없어 영어로 뜬다, 2026-10-03)도 함께 본다
-    confirmText: /^(?:결제|확인|确认付款|立即付款|付款|PIN번호 결제|다음|Pay|Confirm|Next|OK)$/,
+    // '极速付款' = 새 알리페이 결제창의 결제 버튼(실기 2026-10-21 得物 식화 — 이 글자가 없어 결제 버튼을 못 눌렀다)
+    confirmText: /^(?:결제|확인|确认付款|立即付款|极速付款|付款|PIN번호 결제|다음|Pay|Confirm|Next|OK)$/,
     // 한국어 알리페이 결제창(唯品会 국제카드)은 '支付密码' 글자 없이 금액·수수료·숫자 키패드만 보인다(실기 2026-10-03)
     passwordHint:
       /CVV를 입력|결제 ?비밀번호|支付密码|请输入|주문금액|국제카드 수수료|Enter CVV|Order total|International Card|Payment Password/i,
-    successHint: /결제 ?(?:완료|성공)|支付成功|付款成功|完成|Payment Successful|Paid/,
+    // 맨 '完成' 은 결제창 설명('按支付顺序完成付款')에도 있어 결제 전 창을 성공으로 오판했다(실기 2026-10-21 得物 ¥452) — 지급 완료 문구만 본다
+    successHint: /결제 ?(?:완료|성공)|支付成功|付款成功|支付完成|付款完成|Payment Successful|Paid/,
     openBy: 'app',
     keepIfForeground: true,
+    hostPackages: ['com.taobao.taobao'],
+    keypadSecretHint: /订单金额|国际卡手续费|支付密码/,
     appOnly: true,
     multiStep: true,
     // 'CVV를 입력하세요' 제목 화면은 실제로는 6자리 결제 비밀번호 키패드다 — 실기 2026-10-03 唯品会: 결제 비밀번호 6자리를
@@ -168,7 +212,10 @@ export const PAY_PROVIDERS: Record<PayProvider, PayProviderSpec> = {
   // 7자리 숫자코드(잔여시간 10분)를 보여 준다(실기 2026-10-06 롯데온). 폰에서 로카페이 → 코드 입력 → 결제 비밀번호 →
   // 완료 뒤, PC 결제창의 [결제 완료]는 하네스가 누른다(appOnly: 웹 성공 확인은 하네스 몫)
   // 실기 2026-10-06 로카페이: 홈(카드 캐러셀·[숫자 코드]) → 숫자코드 화면('PC 화면의 숫자코드를 입력해주세요', 키패드 뷰 탭)
-  // → 섞인 보안 키패드(contentDesc 0~9·삭제·입력완료, 캡처 불가). 카드는 반드시 LOCA Professional 1832(사용자 2026-10-06)
+  // → 섞인 보안 키패드(contentDesc 0~9·삭제·입력완료, 캡처 불가). 기본 카드는 LOCA Professional 1832(사용자 2026-10-06)
+  // 실기 2026-11-30: 카드 그림(c_card_root_view)을 누르면 이용내역 웹뷰가 열려 [숫자 코드]를 못 찾고 stuck 이었다 —
+  // 카드는 가로 쓸기로만 바꾸고, 선택 카드는 tv_select_card_name + tv_select_card_number 글자로만 안다
+  // (세 카드 모두 desc 에 '선택됨' 이 붙어 있어 desc 로는 선택 여부를 모른다)
   lottecard: {
     id: 'lottecard',
     packageName: 'com.lcacApp',
@@ -179,8 +226,20 @@ export const PAY_PROVIDERS: Record<PayProvider, PayProviderSpec> = {
     successHint: /결제(?:가)? ?완료|승인(?:이)? ?완료|완료되었습니다|결제 성공/,
     openBy: 'app',
     appOnly: true,
-    appPath: [/LOCA Professional 1832/, /^숫자 ?코드$/, /숫자코드\(7자리\) 입력 키패드/],
-    codeHint: /숫자코드 입력|PC 화면의 숫자코드/
+    appPath: [/^숫자 ?코드$/, /숫자코드\(7자리\) 입력 키패드/],
+    codeHint: /숫자코드 입력|PC 화면의 숫자코드/,
+    swipeCard: {
+      default: 'LOCA Professional 1832',
+      selectedNameId: 'tv_select_card_name',
+      selectedNumberId: 'tv_select_card_number',
+      cardViewId: 'c_card_root_view',
+      genericHint: /^(?:롯데|롯데카드|LOTTE|LOTTECARD)$/i,
+      // 키마스터 롯데카드 계정: 결제 수단 '롯데카드' 항목 = LOCA 1832(기본), '기타' 항목 = SKYPASS 7053
+      pairs: [
+        { card: 'LOCA Professional 1832', vaultProvider: 'lottecard' },
+        { card: 'SKYPASS롯데 플래티넘 체크카드 7053', vaultProvider: 'other' }
+      ]
+    }
   }
 }
 
@@ -212,6 +271,8 @@ export const PAY_APP_ACCOUNT_HOST: Partial<Record<PayProvider, string>> = {
 export const MAX_PAY_STEPS = 30
 /** 화면이 그대로일 때 다음 확인까지 기다리는 시간 */
 export const PAY_POLL_MS = 1000
+/** 숫자코드를 넣은 뒤 코드 화면이 이 폴링 수를 넘게 남아 있으면 [입력완료]를 한 번 누른다 */
+export const CODE_DONE_AFTER_POLLS = 2
 
 export type PayGate = 'ok' | 'bad-amount' | 'vault-locked'
 
@@ -300,7 +361,12 @@ export function findPayNotification(
 /** 지금 화면이 비밀번호(보안 키패드) 화면인가. 스크린샷 저장·전송 판정에도 쓴다 */
 export function isSecretScreen(screen: PhoneScreen, spec: PayProviderSpec): boolean {
   if (screen.elements.some((e) => e.isSecret)) return true
-  return hasText(screen, spec.passwordHint)
+  if (hasText(screen, spec.passwordHint)) return true
+  if (spec.keypadSecretHint && hasText(screen, spec.keypadSecretHint)) {
+    const digits = new Set(screen.elements.map((e) => e.text.trim()).filter((t) => /^\d$/.test(t)))
+    return digits.size === 10
+  }
+  return false
 }
 
 /** 카드사 이름과 앱에 보이는 카드 상품명이 다른 경우 */
@@ -399,6 +465,152 @@ export function cardStep(screen: PhoneScreen, spec: PayProviderSpec, card: RegEx
   return change ? at(change) : { kind: 'wait' }
 }
 
+/** 카드 이름 대조용 — 공백을 없애고 대소문자를 무시한다 */
+function normCard(text: string): string {
+  return text.replace(/\s+/g, '').toLowerCase()
+}
+
+/** resource-id 끝 이름이 같은가('com.lcacApp:id/tv_select_card_name' ↔ 'tv_select_card_name') */
+function idIs(e: PhoneScreen['elements'][number], id: string): boolean {
+  const rid = e.resourceId ?? ''
+  return rid === id || rid.endsWith(`/${id}`)
+}
+
+/** 쓸어서 고르는 캐러셀에서 고를 카드 — cardHint 가 있으면 그것, 없거나 카드사 이름뿐이면 기본 카드 */
+export function swipeCardWant(swipe: SwipeCardSpec, cardHint: string | undefined): string {
+  const hint = cardHint?.trim() ?? ''
+  if (hint === '' || swipe.genericHint?.test(hint.replace(/\s+/g, ''))) return swipe.default
+  return hint
+}
+
+/** 요청만 보고 정한 카드 ↔ 금고 결제 수단 짝 */
+export type SwipePairChoice =
+  | { kind: 'pair'; pair: SwipeCardPair }
+  /** 요청만으로는 못 정한다 — 배선부가 결제 계정에 있는 항목으로 정한다(짝 순서대로, 기본 짝 먼저) */
+  | { kind: 'none' }
+  /** vaultProvider 와 card 가 서로 다른 짝을 가리키거나, 그 결제 수단의 짝이 없다 — 결제하지 않는다 */
+  | { kind: 'conflict'; detail: string }
+
+/**
+ * 요청의 vaultProvider·card 로 짝을 고른다.
+ *  a) vaultProvider 가 있으면 그 짝  b) 없고 card 가 한 짝의 카드와 맞으면 그 짝  c) 둘 다 없으면 none
+ *  d) 둘이 서로 다른 짝을 가리키면 conflict
+ * card 대조는 공백 무시·부분 일치(양쪽 방향). 카드사 이름뿐인 card("롯데카드")는 어느 짝도 가리키지 않는다
+ */
+export function swipePairFromRequest(
+  swipe: SwipeCardSpec,
+  vaultProvider: PaymentProvider | undefined,
+  cardHint: string | undefined
+): SwipePairChoice {
+  const pairs = swipe.pairs ?? []
+  const byProvider =
+    vaultProvider === undefined ? undefined : pairs.find((p) => p.vaultProvider === vaultProvider)
+  if (vaultProvider !== undefined && !byProvider) {
+    return { kind: 'conflict', detail: `no card is paired with vault payment method ${vaultProvider}` }
+  }
+  const hint = normCard(cardHint ?? '')
+  const generic = hint === '' || (swipe.genericHint?.test(hint) ?? false)
+  const byCard = generic
+    ? []
+    : pairs.filter((p) => {
+        const card = normCard(p.card)
+        return card.includes(hint) || hint.includes(card)
+      })
+  // card 가 짝 하나만 가리킬 때만 그 짝으로 본다(짝 밖의 카드 '모바일이즐' 등은 짝을 정하지 않는다)
+  const cardPair = byCard.length === 1 ? byCard[0] : undefined
+  if (byProvider && cardPair && cardPair !== byProvider) {
+    return {
+      kind: 'conflict',
+      detail: `card "${cardHint?.trim() ?? ''}" is ${cardPair.card} (vault ${cardPair.vaultProvider}) but vaultProvider is ${byProvider.vaultProvider} (${byProvider.card})`
+    }
+  }
+  const pair = byProvider ?? cardPair
+  return pair ? { kind: 'pair', pair } : { kind: 'none' }
+}
+
+/** 진행 로그용 금고 결제 수단 이름 */
+const VAULT_PROVIDER_LABEL: Partial<Record<PaymentProvider, string>> = {
+  lottecard: '롯데카드',
+  other: '기타'
+}
+
+/** 캐러셀 화면의 선택(가운데) 카드 글자 — 이름 + 끝 4자리. 캐러셀 화면이 아니면 null */
+export function swipeSelectedCard(screen: PhoneScreen, swipe: SwipeCardSpec): string | null {
+  const name = screen.elements.find((e) => idIs(e, swipe.selectedNameId))
+  if (!name) return null
+  const number = screen.elements.find((e) => idIs(e, swipe.selectedNumberId))
+  return [name.text.trim(), number?.text.trim() ?? ''].filter((t) => t !== '').join(' ')
+}
+
+/** 캐러셀의 카드 그림 중 화면 가운데에 가장 가까운 것 */
+function centerCardView(
+  screen: PhoneScreen,
+  swipe: SwipeCardSpec
+): PhoneScreen['elements'][number] | undefined {
+  const mid = (screen.width > 0 ? screen.width : 720) / 2
+  let best: PhoneScreen['elements'][number] | undefined
+  for (const e of screen.elements) {
+    if (!idIs(e, swipe.cardViewId)) continue
+    if (best === undefined || Math.abs(e.center.x - mid) < Math.abs(best.center.x - mid)) best = e
+  }
+  return best
+}
+
+export type SwipeDir = 'prev' | 'next'
+
+export type SwipeCardStep =
+  | { kind: 'ready'; card: string }
+  /** 캐러셀 화면이 아니거나 화면이 아직 바뀌는 중 */
+  | { kind: 'wait' }
+  /** dir 이 없으면 원하는 카드가 화면에 안 보인다(방향은 실행기가 정한다) */
+  | { kind: 'swipe'; dir?: SwipeDir; selected: string }
+
+/**
+ * 쓸어서 고르는 캐러셀에서 다음 한 수. 카드 그림은 절대 누르지 않는다(누르면 이용내역 웹뷰가 열린다).
+ *  - 선택 카드 글자(이름 + 끝 4자리)가 원하는 카드를 품으면 ready
+ *  - 아니면 원하는 카드의 그림이 가운데 카드보다 왼쪽이면 'prev'(왼쪽 카드를 가운데로), 오른쪽이면 'next'
+ *  - 원하는 카드 그림이 가운데에 있는데 선택 글자가 아직 옛 카드면 화면이 바뀌는 중 — wait
+ */
+export function swipeCardStep(
+  screen: PhoneScreen,
+  swipe: SwipeCardSpec,
+  want: string
+): SwipeCardStep {
+  const selected = swipeSelectedCard(screen, swipe)
+  if (selected === null) return { kind: 'wait' }
+  const target = normCard(want)
+  if (target !== '' && normCard(selected).includes(target)) return { kind: 'ready', card: selected }
+  const views = screen.elements.filter((e) => idIs(e, swipe.cardViewId))
+  const center = centerCardView(screen, swipe)
+  const match = views.find((e) => normCard(e.contentDesc ?? '').includes(target))
+  if (!match || !center) return { kind: 'swipe', selected }
+  if (match.id === center.id) return { kind: 'wait' }
+  return { kind: 'swipe', dir: match.center.x < center.center.x ? 'prev' : 'next', selected }
+}
+
+/**
+ * 쓸기 좌표. 'prev' 는 손가락을 왼→오로 밀어 왼쪽 카드를 가운데로, 'next' 는 반대.
+ * 높이는 가운데 카드 그림의 y, 가로는 화면 폭 비율(실기 720 폭: 220 ↔ 520)
+ */
+export function swipeCardCoords(
+  screen: PhoneScreen,
+  swipe: SwipeCardSpec,
+  dir: SwipeDir
+): { from: { x: number; y: number }; to: { x: number; y: number } } {
+  const w = screen.width > 0 ? screen.width : 720
+  const center = centerCardView(screen, swipe)
+  // 카드 그림을 못 읽었으면 화면 높이의 27%(실기 1500 높이에서 카드 줄 y≈400)
+  const y = center?.center.y ?? Math.round((screen.height > 0 ? screen.height : 1500) * 0.27)
+  const left = Math.round(w * 0.3)
+  const right = Math.round(w * 0.72)
+  return dir === 'prev'
+    ? { from: { x: left, y }, to: { x: right, y } }
+    : { from: { x: right, y }, to: { x: left, y } }
+}
+
+/** 캐러셀을 쓰는 최대 횟수 — 못 맞추면 다른 카드로 결제하지 않고 card-not-found */
+export const MAX_CARD_SWIPES = 6
+
 /** 앱 안에서 화면을 보고 다음 할 일을 정한다 */
 function stepInApp(
   screen: PhoneScreen,
@@ -413,6 +625,11 @@ function stepInApp(
   return tapElementId === undefined ? { state: 'app_steps' } : { state: 'app_steps', tapElementId }
 }
 
+/** 앞에 뜬 앱이 이 결제 앱(또는 그 결제창을 품은 앱)인가 */
+function isSpecApp(app: string | undefined, spec: PayProviderSpec): boolean {
+  return app === spec.packageName || (spec.hostPackages ?? []).includes(app ?? '')
+}
+
 /** 화면을 보고 다음 상태를 정하는 순수 전이 함수 */
 export function nextPayState(
   state: PayState,
@@ -424,7 +641,7 @@ export function nextPayState(
       return { state: 'await_app' }
     case 'await_app':
       // 앱이 앞으로 나오기 전에는 아무것도 누르지 않는다
-      return screen.app === spec.packageName ? stepInApp(screen, spec) : { state: 'await_app' }
+      return isSpecApp(screen.app, spec) ? stepInApp(screen, spec) : { state: 'await_app' }
     case 'app_steps':
       return stepInApp(screen, spec)
     case 'password':
@@ -496,6 +713,11 @@ export interface PayRequest {
   jobId?: string
   /** 결제 앱 안에서 고를 카드 이름의 일부(예: "현대"). 지금 선택된 카드가 이와 다르면 바꾼 뒤 결제한다 */
   cardHint?: string
+  /**
+   * 결제 비밀번호를 읽을 금고 결제 수단(롯데카드 로카페이만: 'lottecard' = LOCA 1832, 'other' = 키마스터 '기타' = SKYPASS 7053).
+   * spec.swipeCard.pairs 에 있는 값일 때만 쓰고, 다른 결제앱에서는 무시한다
+   */
+  vaultProvider?: PaymentProvider
   /** 웹 결제창이 보여 준 숫자코드(롯데카드 앱카드 7자리) — spec.codeHint 화면에 친다. 숫자만 */
   code?: string
   /** 결제 전에 확인 카드를 띄울지. 생략하면 띄운다(guard). 자동 모드에서는 false */
@@ -525,6 +747,13 @@ export interface PayRunDeps {
     back?: (serial: string) => Promise<void>
     /** 글자 입력(숫자코드). 비밀 값은 절대 여기로 보내지 않는다 — 결제 비밀번호는 tapPassword 가 누른다 */
     typeText?: (serial: string, text: string) => Promise<'ok' | 'unsupported-text'>
+    /** 가로 쓸기(롯데카드 로카페이 카드 캐러셀 넘기기). 없으면 쓸어서 고르는 카드를 맞출 수 없어 card-not-found */
+    swipe?: (
+      serial: string,
+      from: { x: number; y: number },
+      to: { x: number; y: number },
+      ms?: number
+    ) => Promise<void>
   }
   /** 딥링크로 결제 앱을 앞으로 부른다(배선부가 am start 로 채운다) */
   launchApp: (serial: string, deepLink: string) => Promise<void>
@@ -691,6 +920,38 @@ export async function runPayApproval(deps: PayRunDeps, req: PayRequest): Promise
     return fail('layout-incomplete', screen)
   }
 
+  // 쓸어서 고르는 카드(롯데카드 로카페이)의 카드 ↔ 금고 결제 수단 짝. 짝이 없는 결제앱은 지금 동작 그대로다
+  const swipeSpec = spec.swipeCard
+  const pairChoice: SwipePairChoice = swipeSpec?.pairs
+    ? swipePairFromRequest(swipeSpec, req.vaultProvider, req.cardHint)
+    : { kind: 'none' }
+  if (pairChoice.kind === 'conflict') {
+    // 어느 카드·어느 비밀번호로 낼지 모른다 — 앱을 열지 않고 거절한다
+    deps.onStep(tr('phone.payRejected', { reason: pairChoice.detail }), false)
+    return finish(false, 'card-not-found', pairChoice.detail)
+  }
+  const pair = pairChoice.kind === 'pair' ? pairChoice.pair : null
+  // 결제 비밀번호(·CVV·PIN)를 읽을 금고 결제 수단 — 짝이 정해졌을 때만 바뀐다
+  const vaultProvider = pair?.vaultProvider ?? PAY_APP_TO_PAYMENT_PROVIDER[req.provider]
+  // 쓸어서 고를 카드: 특정 카드를 적은 cardHint 가 있으면 그것(짝과 어긋나면 위에서 거절됐다),
+  // 없으면 짝의 카드, 그것도 없으면 기본 카드
+  const swipeHinted = swipeSpec ? swipeCardWant(swipeSpec, req.cardHint) : ''
+  // cardHint 가 짝의 카드를 가리키면(예: 'SKYPASS') 짝의 전체 이름으로 맞춘다. 짝 밖의 카드('2818')는 cardHint 그대로
+  const hintIsPair =
+    swipeSpec !== undefined && swipePairFromRequest(swipeSpec, undefined, req.cardHint).kind === 'pair'
+  const swipeWant = swipeSpec
+    ? pair && (swipeHinted === swipeSpec.default || hintIsPair)
+      ? pair.card
+      : swipeHinted
+    : ''
+  if (swipeSpec) {
+    // 어느 카드·어느 금고 결제 수단 항목으로 내는지 한 줄(값은 없다)
+    deps.onStep(
+      `결제 카드: ${swipeWant} · 금고 결제 수단: ${VAULT_PROVIDER_LABEL[vaultProvider] ?? vaultProvider}(${vaultProvider})`,
+      true
+    )
+  }
+
   const gate = checkPaymentGate({ amountKrw: req.amountKrw, vaultUnlocked: deps.vaultUnlocked() })
   if (gate !== 'ok') {
     // 앱을 열기 전이라 화면도 없다 — 카드도 띄우지 않고 사유만 남긴다
@@ -715,7 +976,7 @@ export async function runPayApproval(deps: PayRunDeps, req: PayRequest): Promise
       await deps.launchApp(req.serial, spec.deepLink)
     }
   } else if (!(
-    spec.keepIfForeground && (await deps.phones.screen(req.serial)).app === spec.packageName
+    spec.keepIfForeground && isSpecApp((await deps.phones.screen(req.serial)).app, spec)
   )) {
     await deps.launchApp(req.serial, spec.deepLink)
   }
@@ -746,11 +1007,29 @@ export async function runPayApproval(deps: PayRunDeps, req: PayRequest): Promise
   // 앱 안 경로(appPath)에서 다음에 누를 버튼 차례, 숫자코드를 넣었는가
   let pathIdx = 0
   let codeTyped = false
+  // 코드를 넣은 뒤 숫자코드 화면이 남아 있던 폴링 수, [입력완료]를 눌렀는가(한 번만)
+  let codeScreenPolls = 0
+  let codeDoneTapped = false
+  // 쓸어서 고르는 카드(롯데카드 로카페이): 맞추기 전에는 [숫자 코드]도 코드 입력도 하지 않는다
+  let swipeReady = swipeSpec === undefined
+  let swipes = 0
+  // 원하는 카드가 화면에 안 보일 때 쓸 방향. 쓸어도 선택 카드가 그대로면(끝에 닿음) 한 번 뒤집는다
+  let blindDir: SwipeDir = 'next'
+  let blindFlipped = false
+  let lastSwipedFrom: string | null = null
 
   for (let i = 0; i < MAX_PAY_STEPS && state !== 'done'; i++) {
     screen = await deps.phones.screen(req.serial)
     const next = nextPayState(state, screen, spec)
     state = next.state
+    // 숫자코드 화면(롯데카드 로카페이): 자리 표시 동그라미(circle_password_btn)가 비밀 입력칸으로 잡혀 password 로
+    // 판정된다 — 그대로 두면 결제 비밀번호를 숫자코드 칸에 누른다(실기 2026-11-30). codeHint 글자가 있고
+    // passwordHint 글자가 없으면 비밀번호 화면이 아니라 숫자코드 화면으로 본다. 캡처 차단(isSecretScreen)은 그대로 둔다
+    const codeScreen =
+      spec.codeHint !== undefined &&
+      hasText(screen, spec.codeHint) &&
+      !hasText(screen, spec.passwordHint)
+    if (codeScreen && state === 'password') state = 'app_steps'
     // 비밀 화면을 벗어났으면 입력 직후 유예도 끝난다 — 다음 비밀 화면(카드사 PIN)은 새로 센다
     if (state !== 'password') secretAt = -1
 
@@ -780,7 +1059,7 @@ export async function runPayApproval(deps: PayRunDeps, req: PayRequest): Promise
         const r = await tapPassword({
           vault: deps.vault,
           accountId: req.accountId,
-          provider: PAY_APP_TO_PAYMENT_PROVIDER[req.provider],
+          provider: vaultProvider,
           ...(req.jobId === undefined ? {} : { jobId: req.jobId }),
           serial: req.serial,
           layout,
@@ -829,7 +1108,7 @@ export async function runPayApproval(deps: PayRunDeps, req: PayRequest): Promise
           : {}),
         vault: deps.vault,
         accountId: req.accountId,
-        provider: PAY_APP_TO_PAYMENT_PROVIDER[req.provider],
+        provider: vaultProvider,
         ...(req.jobId === undefined ? {} : { jobId: req.jobId }),
         serial: req.serial,
         layout,
@@ -847,10 +1126,55 @@ export async function runPayApproval(deps: PayRunDeps, req: PayRequest): Promise
       continue
     }
 
+    // 쓸어서 고르는 카드(롯데카드 로카페이 홈): [숫자 코드]를 누르기 전에 선택 카드를 맞춘다. 카드 그림은 누르지 않는다
+    if (swipeSpec && !swipeReady && state === 'app_steps' && !codeTyped) {
+      const step = swipeCardStep(screen, swipeSpec, swipeWant)
+      if (step.kind === 'ready') {
+        swipeReady = true
+        idlePolls = 0
+        deps.onStep(tr('phone.payCardReady', { card: step.card }), true)
+        // 같은 화면에서 곧바로 아래 경로 단계([숫자 코드])로 간다
+      } else if (step.kind === 'wait') {
+        // 캐러셀 화면이 아니면(앱이 뜨는 중·다른 화면) 아무것도 누르지 않고 기다린다
+        idlePolls += 1
+        await sleep(PAY_POLL_MS)
+        continue
+      } else {
+        if (!deps.phones.swipe || swipes >= MAX_CARD_SWIPES) return fail('card-not-found', screen)
+        let dir = step.dir
+        if (dir === undefined) {
+          if (lastSwipedFrom === step.selected && !blindFlipped) {
+            blindFlipped = true
+            blindDir = blindDir === 'next' ? 'prev' : 'next'
+          }
+          dir = blindDir
+        }
+        const { from, to } = swipeCardCoords(screen, swipeSpec, dir)
+        swipes += 1
+        lastSwipedFrom = step.selected
+        idlePolls = 0
+        lastTapped = null
+        deps.onStep(
+          tr('phone.payCardTap', {
+            label: `${step.selected} → ${dir === 'prev' ? '왼쪽' : '오른쪽'} 카드(쓸기)`
+          }),
+          true
+        )
+        await deps.phones.swipe(req.serial, from, to, 300)
+        await sleep(PAY_POLL_MS)
+        continue
+      }
+    }
+
     // 숫자코드 화면(롯데카드 앱카드): 진행 버튼보다 먼저 코드를 넣는다 — 빈 채로 [확인]을 누르지 않는다
     // 숫자 키패드(0~9)가 보여야 코드 화면이다 — 안내 문구만 있는 화면(키패드 뷰를 눌러야 키패드가 뜬다)은 경로 버튼으로 본다
+    // 카드를 맞추기 전에는 코드를 넣지 않는다(다른 카드로 결제하지 않는다)
     const codeKeypad =
-      spec.codeHint && state === 'app_steps' && !codeTyped && hasText(screen, spec.codeHint)
+      spec.codeHint &&
+      swipeReady &&
+      state === 'app_steps' &&
+      !codeTyped &&
+      hasText(screen, spec.codeHint)
         ? deps.keypad.fromUiTree(screen)
         : null
     if (codeKeypad) {
@@ -866,6 +1190,22 @@ export async function runPayApproval(deps: PayRunDeps, req: PayRequest): Promise
       lastTapped = null
       idlePolls = 0
       deps.onStep(tr('phone.payCodeTyped'), true)
+      await sleep(PAY_POLL_MS)
+      continue
+    }
+    // 코드를 넣은 뒤에도 숫자코드 화면이 남아 있으면 넘어가는 중일 수 있다 — 결제 비밀번호는 절대 누르지 않고 기다린다.
+    // CODE_DONE_AFTER_POLLS 폴링 넘게 남아 있으면 [입력완료](contentDesc)를 한 번만 누른다(다시 누르지 않는다).
+    // 끝내 안 넘어가면 MAX_PAY_STEPS 뒤 stuck
+    if (codeScreen && codeTyped) {
+      codeScreenPolls += 1
+      if (codeScreenPolls > CODE_DONE_AFTER_POLLS && !codeDoneTapped) {
+        const doneKey = screen.elements.find((e) => (e.contentDesc ?? '').trim() === '입력완료')
+        if (doneKey) {
+          codeDoneTapped = true
+          deps.onStep(tr('phone.payPathTap', { label: '입력완료' }), true)
+          await deps.phones.tap(req.serial, doneKey.center.x, doneKey.center.y)
+        }
+      }
       await sleep(PAY_POLL_MS)
       continue
     }
