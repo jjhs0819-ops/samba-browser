@@ -8,7 +8,7 @@
 #       python phone_lock.py resume <serial> [by]
 # 또는 import: with PhoneLock('R5CR30LFATY', 'daangn', 30, priority='batch'): ...
 #   priority: pay(결제 승인) > human(사람) > gift(선물 수락) > batch(조회)
-import json, os, sys, time, urllib.request, urllib.error
+import json, os, re, sys, time, urllib.request, urllib.error
 DIR = os.path.dirname(os.path.abspath(__file__))
 ARBITER = os.environ.get('PHONE_ARBITER_URL', 'http://127.0.0.1:47830')
 TOKEN_FILE = os.path.join(DIR, 'arbiter.token')
@@ -63,10 +63,23 @@ def _file_holder(serial):
     return d.get('owner')
   return None
 
+_PID_RE = re.compile(r'^[\w.-]+:(\d+):\d+$')
+
+def _same_holder(a, b):
+  """관제탑(arbiter.same_holder)과 같은 판정 — 이름이 같거나, '이름:pid:스레드' 꼴이고 프로세스 번호가 같으면 같은 주인.
+  2026-12-04 우리 포크: 관제탑이 꺼진 운영 PC 에서 상품권 채우기(money-topup-fill:pid:0)가 쥔 열쇠를 같은 프로세스의
+  결제 잠금(harness-phone:pid:tid)이 못 지나가 10분씩 헛돌았다. 다른 프로세스는 지금처럼 기다린다."""
+  a, b = str(a or ''), str(b or '')
+  if a == b: return True
+  ma, mb = _PID_RE.match(a), _PID_RE.match(b)
+  return bool(ma and mb and ma.group(1) == mb.group(1))
+
 def _file_acquire(serial, owner, minutes, wait, note):
   t0 = time.time()
   while True:
     h = _file_holder(serial)
+    if h is not None and h != owner and _same_holder(h, owner):
+      return True  # 같은 프로세스의 바깥 열쇠 안에서 쓴다 — 바깥 주인의 기록은 그대로 둔다(안쪽 release 가 지우지 않게)
     if h is None or h == owner:
       json.dump({'owner': owner, 'since': time.time(), 'until': time.time() + minutes * 60, 'note': note}, open(_path(serial), 'w', encoding='utf-8'))
       return True
@@ -99,7 +112,14 @@ def acquire(serial, owner, minutes=30, wait=1800, note='', priority='batch'):
 def heartbeat(serial, owner, minutes=10):
   """열쇠 연장 + 양보 요청 확인. {'ok','yield','revoked'}. 관제탑이 꺼져 있으면 ok 로 본다."""
   r = _call('/heartbeat', {'serial': serial, 'owner': owner, 'minutes': minutes}, timeout=5)
-  return r if r is not None else {'ok': True, 'yield': False, 'revoked': False}
+  if r is not None: return r
+  # 관제탑이 꺼져 있으면 파일 잠금의 만료 시각을 늘린다(우리 포크 2026-12-04 — 전엔 안 늘려 30분 뒤 열쇠가 저절로 풀렸다)
+  d = _read(serial)
+  if d and d.get('owner') == owner and d.get('until', 0) > time.time():
+    d['until'] = time.time() + minutes * 60
+    try: json.dump(d, open(_path(serial), 'w', encoding='utf-8'))
+    except OSError: pass
+  return {'ok': True, 'yield': False, 'revoked': False}
 
 def should_yield(serial, owner):
   """더 급한 일(결제 승인·사람)이 폰을 기다리면 True — 지금 단계를 끝내고 놓아야 한다."""
