@@ -212,7 +212,7 @@ export const PAY_PROVIDERS: Record<PayProvider, PayProviderSpec> = {
   // 7자리 숫자코드(잔여시간 10분)를 보여 준다(실기 2026-10-06 롯데온). 폰에서 로카페이 → 코드 입력 → 결제 비밀번호 →
   // 완료 뒤, PC 결제창의 [결제 완료]는 하네스가 누른다(appOnly: 웹 성공 확인은 하네스 몫)
   // 실기 2026-10-06 로카페이: 홈(카드 캐러셀·[숫자 코드]) → 숫자코드 화면('PC 화면의 숫자코드를 입력해주세요', 키패드 뷰 탭)
-  // → 섞인 보안 키패드(contentDesc 0~9·삭제·입력완료, 캡처 불가). 기본 카드는 LOCA Professional 1832(사용자 2026-10-06)
+  // → 섞인 보안 키패드(contentDesc 0~9·삭제·입력완료, 캡처 불가). 기본 카드는 LOCA Professional 9417(사용자 2026-10-06)
   // 실기 2026-11-30: 카드 그림(c_card_root_view)을 누르면 이용내역 웹뷰가 열려 [숫자 코드]를 못 찾고 stuck 이었다 —
   // 카드는 가로 쓸기로만 바꾸고, 선택 카드는 tv_select_card_name + tv_select_card_number 글자로만 안다
   // (세 카드 모두 desc 에 '선택됨' 이 붙어 있어 desc 로는 선택 여부를 모른다)
@@ -229,15 +229,15 @@ export const PAY_PROVIDERS: Record<PayProvider, PayProviderSpec> = {
     appPath: [/^숫자 ?코드$/, /숫자코드\(7자리\) 입력 키패드/],
     codeHint: /숫자코드 입력|PC 화면의 숫자코드/,
     swipeCard: {
-      default: 'LOCA Professional 1832',
+      default: 'LOCA Professional 9417',
       selectedNameId: 'tv_select_card_name',
       selectedNumberId: 'tv_select_card_number',
       cardViewId: 'c_card_root_view',
       genericHint: /^(?:롯데|롯데카드|LOTTE|LOTTECARD)$/i,
-      // 키마스터 롯데카드 계정: 결제 수단 '롯데카드' 항목 = LOCA 1832(기본), '기타' 항목 = SKYPASS 7053
+      // 키마스터 롯데카드 계정: 결제 수단 '롯데카드' 항목 = LOCA 9417(기본), '기타' 항목 = SKYPASS 5131
       pairs: [
-        { card: 'LOCA Professional 1832', vaultProvider: 'lottecard' },
-        { card: 'SKYPASS롯데 플래티넘 체크카드 7053', vaultProvider: 'other' }
+        { card: 'LOCA Professional 9417', vaultProvider: 'lottecard' },
+        { card: 'SKYPASS롯데 플래티넘 체크카드 5131', vaultProvider: 'other' }
       ]
     }
   }
@@ -714,7 +714,7 @@ export interface PayRequest {
   /** 결제 앱 안에서 고를 카드 이름의 일부(예: "현대"). 지금 선택된 카드가 이와 다르면 바꾼 뒤 결제한다 */
   cardHint?: string
   /**
-   * 결제 비밀번호를 읽을 금고 결제 수단(롯데카드 로카페이만: 'lottecard' = LOCA 1832, 'other' = 키마스터 '기타' = SKYPASS 7053).
+   * 결제 비밀번호를 읽을 금고 결제 수단(롯데카드 로카페이만: 'lottecard' = LOCA 9417, 'other' = 키마스터 '기타' = SKYPASS 5131).
    * spec.swipeCard.pairs 에 있는 값일 때만 쓰고, 다른 결제앱에서는 무시한다
    */
   vaultProvider?: PaymentProvider

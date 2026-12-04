@@ -334,7 +334,7 @@ def test_card_passed_to_phone_approve(tmp_path: Path):
     r = _runner(tmp_path, b, dry_run_digits=2)
     r.pay_lottecard([], _since())
     assert b.approve_args is not None
-    assert b.approve_args['card'] == m.DEFAULT_CARD == 'SKYPASS롯데 플래티넘 체크카드 7053'
+    assert b.approve_args['card'] == m.DEFAULT_CARD == 'SKYPASS롯데 플래티넘 체크카드 5131'
     assert b.approve_args['provider'] == 'lottecard' and b.approve_args['code'] == '1234567'
     assert b.approve_args['dryRunDigits'] == 2
     # 옵션으로 다른 카드

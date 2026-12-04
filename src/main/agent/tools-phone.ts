@@ -460,7 +460,7 @@ export interface PayToolRequest {
   card?: string
   /**
    * 롯데카드 로카페이만: 결제 비밀번호를 읽을 키마스터 결제 수단 항목.
-   * 'lottecard' = LOCA Professional 1832, 'other' = 결제 수단 '기타' = SKYPASS롯데 플래티넘 체크카드 7053
+   * 'lottecard' = LOCA Professional 9417, 'other' = 결제 수단 '기타' = SKYPASS롯데 플래티넘 체크카드 5131
    */
   vaultProvider?: 'lottecard' | 'other'
   /** 결제 앱 자체의 키마스터 계정(네이버페이면 naver.com 계정)의 아이디 또는 라벨 */
@@ -521,8 +521,8 @@ export function createPayTool(ctx: PayToolContext): PhoneTool {
         .optional()
         .describe(
           'lottecard only: which KeyMaster payment-method item of the 롯데카드 account to use - ' +
-            'lottecard = LOCA Professional 1832, other = KeyMaster payment method \'기타\' = SKYPASS 카드 ' +
-            '(SKYPASS롯데 플래티넘 체크카드 7053). The tool swipes to that card and types that item\'s password. ' +
+            'lottecard = LOCA Professional 9417, other = KeyMaster payment method \'기타\' = SKYPASS 카드 ' +
+            '(SKYPASS롯데 플래티넘 체크카드 5131). The tool swipes to that card and types that item\'s password. ' +
             'Refuses (card-not-found) if card points to the other card.'
         ),
       dryRunDigits: z

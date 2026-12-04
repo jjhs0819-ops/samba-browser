@@ -846,18 +846,18 @@ describe('통합 ② 결제 도구 → 확인 카드 → 앱 승인 → 키패�
     expect(r).toEqual({ ok: true })
     expect(asked).toEqual([{ accountId: LOTTE.id, provider: 'other' }])
     expect(
-      h.steps.some((s) => s.label.includes('SKYPASS롯데 플래티넘 체크카드 7053') && s.label.includes('기타(other)'))
+      h.steps.some((s) => s.label.includes('SKYPASS롯데 플래티넘 체크카드 5131') && s.label.includes('기타(other)'))
     ).toBe(true)
   })
 
-  it("c) 'lottecard' 항목이 있으면 지금 동작 그대로 — LOCA 1832·lottecard 항목", async () => {
+  it("c) 'lottecard' 항목이 있으면 지금 동작 그대로 — LOCA 9417·lottecard 항목", async () => {
     const asked: Array<{ accountId: number; provider?: string }> = []
     const h = lotteHarness(['lottecard', 'other'], asked)
     scriptLottePassword(h.adb)
     const r = await createPhoneAgentBridge(h.deps).approvePayment(h.ctx, lotteReq)
     expect(r).toEqual({ ok: true })
     expect(asked).toEqual([{ accountId: LOTTE.id, provider: 'lottecard' }])
-    expect(h.steps.some((s) => s.label.includes('LOCA Professional 1832'))).toBe(true)
+    expect(h.steps.some((s) => s.label.includes('LOCA Professional 9417'))).toBe(true)
   })
 
   it("c) 'lottecard' 항목만 있는 계정은 예전과 같다(짝 도입 전과 같은 계정·항목)", async () => {

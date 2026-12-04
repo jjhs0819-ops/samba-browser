@@ -7,7 +7,7 @@
 - 롯데카드 창(sps.lottecard.co.kr)만 뜨면 로카페이 숫자코드 → phone_approve_payment(lottecard) → [결제 완료].
 - 승인 단계에 들어간 뒤 결과를 모르면 절대 다시 결제하지 않는다 — 상품권 주문내역을 읽어 결제됨/안됨/확인불가로 남긴다.
 - 결제 비밀번호는 다루지 않는다(폰 앱의 키마스터가 넣는다). 숫자코드는 stdout·상태 파일에 남기지 않는다.
-- 로카페이 카드는 --card(기본 SKYPASS롯데 플래티넘 체크카드 7053 — 사장님: 무신사머니는 스카이패스 카드)로 고른다.
+- 로카페이 카드는 --card(기본 SKYPASS롯데 플래티넘 체크카드 5131 — 사장님: 무신사머니는 스카이패스 카드)로 고른다.
   결제 비밀번호는 --vault-provider(기본 other = 키마스터 롯데카드 계정의 결제 수단 '기타' = SKYPASS 카드) 항목 것을 쓴다.
 - pay 단계는 승인 직전에 임성희폰 잠금(공용 phone-locks → 하네스 phone.lock)을 잡는다. 못 잡으면 결제하지 않고 중단.
 - --dry-run-digits N: 결제 비밀번호를 N자리만 누르고 취소한다(결제 안 함) — 결과 '시험(결제 안 함)', 중복 방지 기록에 성공으로 남기지 않는다.
@@ -89,8 +89,8 @@ R_UNKNOWN = '확인불가'
 R_DRY_RUN = '시험(결제 안 함)'
 
 # 로카페이에서 고를 카드(사장님 2026-11-30: 무신사머니는 스카이패스 카드). 앱이 공백 무시 부분 일치로 맞춘다
-DEFAULT_CARD = 'SKYPASS롯데 플래티넘 체크카드 7053'
-# 키마스터 롯데카드 계정의 결제 수단 항목 — 'other'(기타) = SKYPASS 7053, 'lottecard' = LOCA 1832(사장님 2026-11-30)
+DEFAULT_CARD = 'SKYPASS롯데 플래티넘 체크카드 5131'
+# 키마스터 롯데카드 계정의 결제 수단 항목 — 'other'(기타) = SKYPASS 5131, 'lottecard' = LOCA 9417(사장님 2026-11-30)
 VAULT_PROVIDERS = ('other', 'lottecard')
 DEFAULT_VAULT_PROVIDER = 'other'
 # 받는 분 이름·휴대폰 환경변수(옵션이 우선) — 값은 로그·슬랙에 남기지 않는다
@@ -1317,7 +1317,7 @@ def main(argv: list[str] | None = None) -> int:
         '--vault-provider',
         choices=VAULT_PROVIDERS,
         default=DEFAULT_VAULT_PROVIDER,
-        help="결제 비밀번호를 읽을 키마스터 결제 수단 항목(other = '기타' = SKYPASS 카드, lottecard = LOCA 1832)",
+        help="결제 비밀번호를 읽을 키마스터 결제 수단 항목(other = '기타' = SKYPASS 카드, lottecard = LOCA 9417)",
     )
     ap.add_argument(
         '--dry-run-digits',
