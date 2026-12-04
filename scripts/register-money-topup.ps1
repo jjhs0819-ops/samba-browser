@@ -19,7 +19,8 @@ if ($Remove) {
 }
 
 $script = Join-Path $PSScriptRoot 'run-money-topup.ps1'
-$user = "$env:USERDOMAIN\$env:USERNAME"
+# ssh 로 실행하면 USERDOMAIN 이 WORKGROUP 으로 잡혀 계정을 못 찾는다(0x80070534) → 결제 로봇 예약과 같이 사용자 이름만 쓴다
+$user = $env:USERNAME
 $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
   -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 4)
