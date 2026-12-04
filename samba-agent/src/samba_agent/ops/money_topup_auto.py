@@ -13,6 +13,7 @@
 - 잔액을 못 읽으면 결제하지 않는다(watch 는 조용히 넘어가고, nightly 는 알린다).
 
 실행: python -m samba_agent.ops.money_topup_auto --mode nightly|watch [--dry] [--clear]
+     손 실행(시험·급할 때): --mode manual --max-count N  (임시 스크립트로 채우기를 직접 부르지 않는다)
 """
 
 from __future__ import annotations
@@ -38,6 +39,8 @@ LOCK_STALE_S = 4 * 3600  # 4시간 넘은 잠금은 죽은 실행으로 보고 �
 
 M_NIGHTLY = 'nightly'
 M_WATCH = 'watch'
+M_MANUAL = 'manual'  # 사람이 장수를 정해 손으로 돌릴 때(시험·급할 때). 예약과 같은 길을 탄다(12-04 첫 시도 막힘 재발방지)
+SAME_DAY_MARK = '이미 결제 성공'  # money_voucher_buy.preflight 의 '같은 날 막힘' 문구
 
 Notify = Callable[[str, str, str, str], bool]  # (level, title, conclusion, todo)
 
@@ -82,6 +85,8 @@ def decide(mode: str, plan: dict[str, Any], threshold: int = THRESHOLD_KRW) -> t
         return False, '이미 200만원 가까이 있음(채울 장수 0)'
     if mode == M_NIGHTLY:
         return True, '밤 10시 정기 채우기'
+    if mode == M_MANUAL:
+        return True, '손 실행(장수 지정)'
     low = {a: v for a, v in bals.items() if v is not None and v < threshold}
     if not low:
         return False, '50만원 밑인 계정 없음'
@@ -130,6 +135,30 @@ def save_json(path: Path, data: dict[str, Any]) -> None:
 
 
 # ───────────────────────── 실행 ─────────────────────────
+
+
+def plan_args(max_count: int | None = None) -> list[str]:
+    argv = ['--plan', '--no-slack']
+    if max_count:
+        argv += ['--max-count', str(max_count)]
+    return argv
+
+
+def fill_args(max_count: int | None = None) -> list[str]:
+    """채우기 인자. 첫 장 --force-first 는 '같은 날 이미 결제' 막힘만 넘기는 용도로 **항상** 붙인다.
+    확인불가·승인 미완은 Auto.run 의 last_pay_block 이 먼저 막고, 2장째부터는 채우기가 앞 장을 확인한 뒤에만 넘긴다.
+    (12-04 손 실행 스크립트가 이걸 빠뜨려 2장 시험 첫 시도가 결제 0원으로 막혔다)"""
+    argv = ['--force-first']
+    if max_count:
+        argv += ['--max-count', str(max_count)]
+    return argv
+
+
+def explain_reason(reason: str) -> str:
+    """중단 사유를 사람이 바로 알아보게 다듬는다."""
+    if SAME_DAY_MARK in reason:
+        return f'같은 날 결제 막힘(결제 0원 — 자동 실행 설정 확인 필요): {reason}'
+    return reason
 
 
 def call_fill(argv: list[str]) -> dict[str, Any]:
@@ -278,7 +307,9 @@ class Auto:
             )
             save_json(self.auto_state_path, state)
         else:
-            reason = str(out.get('reason') or out.get('result') or '알 수 없음')[:200]
+            reason = explain_reason(str(out.get('reason') or out.get('result') or '알 수 없음'))[
+                :240
+            ]
             self._block(reason, extra=f'{lines}\n결제 {paid}장 · 방해금지 해제함')
         return out
 
@@ -319,7 +350,10 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description='무신사머니 자동 채우기(밤 10시 정기 / 50만원 밑 감시)'
     )
-    ap.add_argument('--mode', choices=(M_NIGHTLY, M_WATCH), required=False)
+    ap.add_argument('--mode', choices=(M_NIGHTLY, M_WATCH, M_MANUAL), required=False)
+    ap.add_argument(
+        '--max-count', type=int, default=None, help='이번에 살 최대 장수(manual 은 꼭 적는다)'
+    )
     ap.add_argument('--threshold', type=int, default=THRESHOLD_KRW)
     ap.add_argument('--dry', action='store_true', help='잔액·판단만, 결제·방해금지 안 함')
     ap.add_argument(
@@ -342,6 +376,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if not a.mode:
         ap.error('--mode 가 필요합니다')
+    if a.mode == M_MANUAL and not (a.max_count and a.max_count > 0):
+        ap.error('manual 은 --max-count(장수)가 필요합니다')
 
     with run_lock(root / 'output' / 'money_topup_auto.lock') as got:
         if not got:
@@ -354,9 +390,8 @@ def main(argv: list[str] | None = None) -> int:
         auto = Auto(
             mode=a.mode,
             notify=make_notify(),
-            plan_fn=lambda: call_fill(['--plan', '--no-slack']),
-            # 첫 장 --force-first: '같은 날 이미 결제' 막힘만 넘기는 용도. 확인불가·승인 미완은 위 last_pay_block 이 먼저 막는다
-            fill_fn=lambda: call_fill(['--force-first']),
+            plan_fn=lambda: call_fill(plan_args(a.max_count)),
+            fill_fn=lambda: call_fill(fill_args(a.max_count)),
             pay_state_fn=lambda: buy.load_state(buy.STATE_PATH),
             auto_state_path=auto_state,
             dnd_shell_fn=lambda: None if a.dry else phone_dnd.adb_shell_for(),

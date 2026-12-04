@@ -221,3 +221,68 @@ def test_run_lock_exclusive(tmp_path: Path) -> None:
         with auto.run_lock(p) as g2:
             assert not g2
     assert not p.exists()
+
+
+# ───────── 같은 날 두 번째 실행 · 손 실행 (12-04 2장 시험 첫 시도 막힘 재발방지) ─────────
+
+
+def test_fill_args_always_force_first() -> None:
+    assert auto.fill_args() == ['--force-first']
+    assert auto.fill_args(2) == ['--force-first', '--max-count', '2']
+    assert auto.plan_args(2) == ['--plan', '--no-slack', '--max-count', '2']
+
+
+def test_main_passes_force_first_to_fill(tmp_path: Path, monkeypatch) -> None:
+    calls: list[list[str]] = []
+
+    def fake_call(argv: list[str]) -> dict[str, Any]:
+        calls.append(argv)
+        return {'result': '완료'}
+
+    monkeypatch.setattr(auto, 'call_fill', fake_call)
+    monkeypatch.setattr(auto, '_root', lambda: tmp_path)
+    monkeypatch.setattr(auto, 'make_notify', lambda: lambda *a: True)
+    monkeypatch.setattr(auto.Auto, 'run', lambda self: self.fill_fn())
+    for argv in (
+        ['--mode', 'nightly'],
+        ['--mode', 'watch'],
+        ['--mode', 'manual', '--max-count', '2'],
+    ):
+        calls.clear()
+        auto.main(argv)
+        assert calls and '--force-first' in calls[-1], argv
+    assert calls[-1][-2:] == ['--max-count', '2']
+
+
+def test_manual_requires_max_count(tmp_path: Path, monkeypatch) -> None:
+    import pytest
+
+    monkeypatch.setattr(auto, '_root', lambda: tmp_path)
+    with pytest.raises(SystemExit):
+        auto.main(['--mode', 'manual'])
+
+
+def test_same_day_second_run_is_not_blocked(tmp_path: Path) -> None:
+    # 낮에 이미 결제 성공 기록이 있어도 밤 10시 실행은 막히지 않는다
+    today_paid = {'runs': [{'stage': 'pay', 'result': '성공', 'started_kst': '2026-12-04 18:16'}]}
+    a, _sent, filled, _ = make(tmp_path, 'nightly', plan(acc=1_000_000), pay_state=today_paid)
+    assert a.run()['result'] == '완료' and filled == [1]
+
+
+def test_manual_fills_even_above_threshold(tmp_path: Path) -> None:
+    a, sent, filled, ph = make(tmp_path, 'manual', plan(acc=1_500_000))
+    assert a.run()['result'] == '완료' and filled == [1]
+    assert sent[0][0] == 'ok' and ph.zen == '0'  # 시작 경고 없이 결과만 알림
+
+
+def test_same_day_block_reason_is_explained(tmp_path: Path) -> None:
+    out = {
+        'result': '중단',
+        'reason': '오늘(2026-12-04) 이미 결제 성공(주문 1) — 다시 사려면 --force',
+        'paid': 0,
+    }
+    a, sent, _f, _ = make(tmp_path, 'nightly', plan(acc=1_000_000), fill_out=out)
+    a.run()
+    st = json.loads((tmp_path / 'st.json').read_text(encoding='utf-8'))
+    assert st['blocked'].startswith('같은 날 결제 막힘(결제 0원')
+    assert sent[-1][0] == 'bad'
