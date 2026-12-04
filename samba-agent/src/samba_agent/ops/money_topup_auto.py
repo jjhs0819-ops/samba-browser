@@ -221,6 +221,9 @@ class Auto:
 
         bal_line = ', '.join(f'{a} {won(v)}' for a, v in (plan.get('balance') or {}).items())
         count, amount = int(plan.get('total') or 0), int(plan.get('total') or 0) * 70_000
+        if self.dry:
+            # 시험 실행은 텔레그램을 보내지 않는다(12-04 시험 때 '지금 채웁니다'가 실제로 나가 헷갈렸다)
+            return {'result': '시험(결제 안 함)', 'reason': why, 'plan': plan}
         if self.mode == M_WATCH:
             self.notify(
                 'warn',
@@ -228,8 +231,6 @@ class Auto:
                 f'{why}\n현재 {bal_line}\n200만원까지 {count}장({amount:,}원) 승인 없이 결제 시작',
                 '할 일 없음 — 끝나면 결과를 다시 보냅니다',
             )
-        if self.dry:
-            return {'result': '시험(결제 안 함)', 'reason': why, 'plan': plan}
 
         if shell is None:
             self.notify(

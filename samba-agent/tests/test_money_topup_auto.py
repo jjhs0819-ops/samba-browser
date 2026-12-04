@@ -203,6 +203,7 @@ def test_dnd_failure_stops_before_pay(tmp_path: Path) -> None:
 def test_dry_does_not_pay(tmp_path: Path) -> None:
     a, _sent, filled, ph = make(tmp_path, 'watch', plan(acc=100_000), dry=True)
     assert a.run()['result'] == '시험(결제 안 함)' and filled == [] and ph.zen == '0'
+    assert sent == []
 
 
 def test_leftover_dnd_marker_is_healed(tmp_path: Path) -> None:
