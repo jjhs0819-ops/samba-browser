@@ -486,7 +486,7 @@ def test_삼바_발송_사전판정은_계정_결정과_스크립트_없이_ship
     assert script.calls == []
 
 
-@pytest.mark.parametrize('site', ['FashionPlus', 'GrandStage', 'GSShop', 'THEHYUNDAI'])
+@pytest.mark.parametrize('site', ['FashionPlus', 'GSShop', 'THEHYUNDAI'])
 def test_미검증_사이트는_누르지_않고_화면만_읽어_사람에게_넘긴다(site: str):
     # [2026-12-06] 미검증 사이트(SITE_VERIFIED False)는 cancel 행이어도 스크립트를 check 로만 부른다.
     # 취소 가능 화면이면 '직접 취소'(화면 요약 첨부)로 회신 — 첫 실패는 retry 라 카드 없음
@@ -590,6 +590,16 @@ def test_로그인_뒤에도_화면이_login_false면_그대로_failed이고_다
     assert wave.results == [('rc_1', 'failed', '로그인 안 됨')]
     assert len(login.calls) == 1
     assert len(script.calls) == 1
+
+
+def test_ABC는_화면도_열지_않고_바로_사람에게():
+    login = _Login()
+    wave = _Wave([_item(source_site='GrandStage')])
+    script = _Script({'check': _screen(state='already_cancelled')})
+    runner, _ = _runner(wave, script, ensure_login=login, ledger_account=lambda no: 'b1')
+    assert runner.run_once() == ['failed']
+    assert wave.results == [('rc_1', 'failed', '미검증 사이트 — 직접 취소')]
+    assert script.calls == [] and login.calls == []
 
 
 def test_사전판정과_계정_미정은_로그인을_부르지_않는다():
