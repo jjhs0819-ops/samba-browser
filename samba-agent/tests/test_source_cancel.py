@@ -417,34 +417,17 @@ def test_소싱처_id는_대소문자를_가리지_않는다():
     assert script.calls[0][0] == 'musinsa_order_cancel'
 
 
-def test_실제_sources_yaml_더현대는_thehyundai_키이고_미검증이라_스크립트_없이_실패한다():
+def test_실제_sources_yaml_더현대는_thehyundai_키이고_미검증이라_읽기만_한다():
     # 회귀: 가짜 표가 THEHYUNDAI→hmall 로 돼 있던 실수. 실제 표를 읽어 고정한다
     real = default_sources()
     src = real.by_id('THEHYUNDAI')
     assert src is not None and src.key == 'thehyundai' and src.id == 'TheHyundai'
-    # 2026-10-28 더현대 자동결제 합류로 buy_accounts 가 생겼다 — 계정은 정해져도 미검증이면 누르지 않는다
-    # 미검증 사이트(SITE_VERIFIED False)는 계정 판단보다 먼저 사람에게 넘긴다 — 스크립트 호출 0회
-    wave = _Wave([_item(source_site='THEHYUNDAI', account_username='someone')])
-    script = _Script({'cancel': _screen()})
+    # [2026-12-06] 미검증 사이트는 누르지 않고 화면만 읽는다(mode=check) — 이미 취소면 그대로 회신
+    wave = _Wave([_item(source_site='THEHYUNDAI')])
+    script = _Script({'check': _screen(state='already_cancelled')})
     runner = SourceCanceller(
         wave,  # type: ignore[arg-type]
         script,
-        _Notify(),  # type: ignore[arg-type]
-        enabled=lambda site: True,
-        idle=lambda: True,
-        profiles=lambda site: list(real.by_id(site).buy_accounts),  # type: ignore[union-attr]
-        ensure_login=lambda src, label: (True, ''),
-        sources=real,
-    )
-    assert runner.run_once() == ['failed']
-    assert wave.results == [('rc_1', 'failed', '미검증 사이트 — 직접 취소')]
-    assert script.calls == []
-    # 장부 계정이 있어도 미검증이면 실제 표로도 thehyundai_order_cancel 을 부르지 않는다
-    wave2 = _Wave([_item(source_site='THEHYUNDAI')])
-    script2 = _Script({'cancel': _screen(clicked=True, after_state='already_cancelled')})
-    runner2 = SourceCanceller(
-        wave2,  # type: ignore[arg-type]
-        script2,
         _Notify(),  # type: ignore[arg-type]
         enabled=lambda site: True,
         idle=lambda: True,
@@ -453,9 +436,9 @@ def test_실제_sources_yaml_더현대는_thehyundai_키이고_미검증이라_�
         ledger_account=lambda no: 'hy-1',
         sources=real,
     )
-    assert runner2.run_once() == ['failed']
-    assert wave2.results == [('rc_1', 'failed', '미검증 사이트 — 직접 취소')]
-    assert script2.calls == []
+    assert runner.run_once() == ['already_cancelled']
+    assert [c[0] for c in script.calls] == ['thehyundai_order_cancel']
+    assert all(c[1]['mode'] == 'check' for c in script.calls)
 
 
 def test_구매_계정을_못_정하면_failed다():
@@ -504,24 +487,33 @@ def test_삼바_발송_사전판정은_계정_결정과_스크립트_없이_ship
 
 
 @pytest.mark.parametrize('site', ['FashionPlus', 'GrandStage', 'GSShop', 'THEHYUNDAI'])
-def test_미검증_사이트는_스크립트_없이_즉시_실패로_회신한다(site: str):
-    # 통제자 판정(최종 리뷰): SITE_VERIFIED 가 False·없음이면 조용히 기다리지 않고 바로 사람에게 넘긴다.
-    # 첫 실패는 삼바가 retry 로 돌려줘 카드 없음, 두 번째(done)에 실패 카드 1통
+def test_미검증_사이트는_누르지_않고_화면만_읽어_사람에게_넘긴다(site: str):
+    # [2026-12-06] 미검증 사이트(SITE_VERIFIED False)는 cancel 행이어도 스크립트를 check 로만 부른다.
+    # 취소 가능 화면이면 '직접 취소'(화면 요약 첨부)로 회신 — 첫 실패는 retry 라 카드 없음
     wave = _Wave([_item(source_site=site)], states={'rc_1': 'retry'})
-    script = _Script({'cancel': _screen(clicked=True, after_state='already_cancelled')})
+    script = _Script({'check': _screen(), 'cancel': _screen(clicked=True, after_state='already_cancelled')})
     runner, notify = _runner(wave, script, ledger_account=lambda no: 'any-1')
     assert runner.run_once() == ['failed']
-    assert wave.results == [('rc_1', 'failed', '미검증 사이트 — 직접 취소')]
-    assert script.calls == []
+    assert wave.results == [('rc_1', 'failed', '미검증 사이트 — 직접 취소 (화면: 취소 가능 · 버튼 1개)')]
+    assert [c[1]['mode'] for c in script.calls] == ['check']
     assert notify.cards == []
 
-    wave = _Wave([_item(source_site=site, attempts=1)], states={'rc_1': 'done'})
-    runner, notify = _runner(wave, script, ledger_account=lambda no: 'any-1')
+    # 소싱처가 이미 발송했으면 그대로 shipped(반품 필요)
+    wave = _Wave([_item(source_site=site)])
+    script = _Script({'check': _screen(state='shipped')})
+    runner, _ = _runner(wave, script, ledger_account=lambda no: 'any-1')
+    assert runner.run_once() == ['shipped']
+    assert [c[1]['mode'] for c in script.calls] == ['check']
+
+    # 로그인 실패면 화면을 열지 않고 '직접 취소'
+    wave = _Wave([_item(source_site=site)])
+    script = _Script({'check': _screen()})
+    runner, _ = _runner(
+        wave, script, ledger_account=lambda no: 'any-1', ensure_login=lambda src, label: (False, 'x')
+    )
     assert runner.run_once() == ['failed']
+    assert wave.results[0][2].startswith('미검증 사이트 — 직접 취소')
     assert script.calls == []
-    assert len(notify.cards) == 1
-    assert notify.cards[0][0] == 'bad'
-    assert notify.cards[0][2] == '자동취소 실패: 미검증 사이트 — 직접 취소'
 
 
 def test_회신_실패는_다음_건으로_넘어가고_텔레그램은_없다():
@@ -600,12 +592,14 @@ def test_로그인_뒤에도_화면이_login_false면_그대로_failed이고_다
     assert len(script.calls) == 1
 
 
-def test_미검증_사이트와_사전판정은_로그인을_부르지_않는다():
+def test_사전판정과_계정_미정은_로그인을_부르지_않는다():
     login = _Login()
-    # 미검증 사이트
+    # 미검증 사이트는 [2026-12-06]부터 화면을 읽으려고 로그인한다(누르지는 않는다)
     wave = _Wave([_item(source_site='GSShop')])
     runner, _ = _runner(wave, _Script({}), ensure_login=login, ledger_account=lambda no: 'g1')
     assert runner.run_once() == ['failed']
+    assert login.calls == [('GSShop', 'g1')]
+    login.calls.clear()
     # 사전판정(발송·묶음)
     wave = _Wave([_item(id='rc_2', tracking_number='T1'), _item(id='rc_3', bundle_count=2)])
     runner, _ = _runner(wave, _Script({}), ensure_login=login)

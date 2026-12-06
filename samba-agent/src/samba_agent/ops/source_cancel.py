@@ -191,6 +191,21 @@ def decide(item: RobotCancelItem, screen: dict[str, object] | None) -> tuple[str
     return 'failed', '클릭하지 않음'
 
 
+def read_only_outcome(
+    item: RobotCancelItem, screen: dict[str, object] | None
+) -> tuple[str, str]:
+    """미검증 사이트 — 누르지 않고 읽은 화면으로만 판정한다(순수함수).
+
+    이미 취소·접수·발송·묶음이면 그 결과를 그대로, 그 밖(취소 가능·못 읽음)은 '직접 취소'로 사람에게.
+    """
+    outcome, reason = decide(item.model_copy(update={'mode': 'check'}), screen)
+    if outcome != 'failed':
+        return outcome, reason
+    if screen is not None and str(screen.get('state') or '') == 'cancellable':
+        reason = f'취소 가능 · 버튼 {_int(screen, "buttons")}개'
+    return 'failed', f'{UNVERIFIED_SITE_REASON} (화면: {reason})'
+
+
 class SourceCanceller:
     """취소 행을 받아 소싱처에서 누르고 회신·알림까지 한 바퀴 도는 실행기."""
 
@@ -275,9 +290,10 @@ class SourceCanceller:
         pre = precheck(item)
         if pre is not None:
             return pre
-        # 실측으로 취소 화면을 확인한 사이트(SITE_VERIFIED True)만 연다 — 아니면 조용히 기다리지 않고 바로 사람에게
-        if not SITE_VERIFIED.get(src.key):
-            return 'failed', UNVERIFIED_SITE_REASON
+        # 실측으로 취소 화면을 확인한 사이트(SITE_VERIFIED True)만 누른다. 미검증 사이트는
+        # [2026-12-06] 버튼을 누르지 않고 화면만 읽어(mode=check) 소싱처 상태를 회신한다 —
+        # 이미 취소·발송·접수면 그대로 알리고, 취소 가능이면 '직접 취소'로 사람에게(화면 기록은 버튼 글자 실측용).
+        verified = bool(SITE_VERIFIED.get(src.key))
         profile = resolve_profile(
             src,
             item.account_username,
@@ -285,7 +301,7 @@ class SourceCanceller:
             self._ledger_account(item.sourcing_order_number),
         )
         if profile is None:
-            return 'failed', '구매 계정을 정하지 못함'
+            return 'failed', '구매 계정을 정하지 못함' if verified else UNVERIFIED_SITE_REASON
         # 결제와 같이 스크립트 전에 그 계정으로 로그인해 둔다 — 안 되면 화면을 열지 않고 사람에게.
         # 로그인됐는데도 스크립트가 login=false 면 decide 의 기존 failed 로 끝낸다(다시 로그인하지 않는다)
         ok, detail = self._ensure_login(src, profile)
@@ -297,8 +313,12 @@ class SourceCanceller:
                 profile,
                 detail,
             )
+            if not verified:
+                return 'failed', f'{UNVERIFIED_SITE_REASON} ({LOGIN_FAILED_REASON.format(label=profile)})'
             return 'failed', LOGIN_FAILED_REASON.format(label=profile)
-        return decide(item, self._screen(src, item, profile, item.mode))
+        if verified:
+            return decide(item, self._screen(src, item, profile, item.mode))
+        return read_only_outcome(item, self._screen(src, item, profile, 'check'))
 
     def _screen(
         self, src: Source, item: RobotCancelItem, profile: str, mode: str
