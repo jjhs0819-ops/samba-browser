@@ -1,9 +1,8 @@
 // 롯데온 주문취소(2026-10-28 실측: 상품준비중 화면의 버튼 "취소하기"(롯데온은 상품준비중도 즉시 취소) · 배송진행중 · 배송완료(2상품) · 취소완료).
 // 상세는 /p/order/claim/orderDetail?odNo= 직접 주소(실측 3건 통과). 선물 주문(giftBoxDetail)은 대상이 아니다. 확인창·사유 화면 미확인.
-// 인자 {source_order_no, profile, mode:'check'|'cancel', reason_text} · 반환 {source_order_no, login, found, items, state, buttons, clicked, after_state, note}
 // mode=check 는 절대 누르지 않는다. mode=cancel 은 VERIFIED·login·found·items==1·state==cancellable·buttons==1 일 때만 1번 누른다.
 // 판정 규칙(RULES·CONFIRM·VERIFIED)은 samba_agent/ops/cancel_screen.py 의 SITE_RULES·SITE_CONFIRM·SITE_VERIFIED 와 같은 값 — 드리프트 테스트가 비교한다.
-// 앱은 자동화(full) 모드에서 페이지의 confirm() 을 자동 '예' 한다(src/main/browser/dialogs.ts) — 첫 클릭이 전체 가드 뒤라 사이트 확인창과 같은 뜻으로 본다(리뷰 1차 판정).
+// 앱은 자동화 모드에서 confirm() 을 자동 '예' 한다(dialogs.ts).
 const RULES = {"segment": ["주문 상세 \\d{4}\\.\\d{2}\\.\\d{2}", "배송정보"], "items": "수량 \\d+", "buttons": ["취소하기"], "shipped": ["배송진행중", "배송중", "배송완료", "구매확정", "반품하기", "교환하기", "출고"], "already_cancelled": ["취소완료"], "cancel_pending": ["취소요청", "취소접수", "취소신청"], "cancellable": ["결제완료", "상품준비중"]}
 const CONFIRM = ["취소 신청", "취소신청", "신청하기"]
 const VERIFIED = true
@@ -47,6 +46,8 @@ const labeled = async labels => { const seen = new Map(); for (const q of new Se
 const DED = ["공제", "취소 수수료", "위약금", "차감"]
 const dedCounts = s => DED.map(p => s.split(p).length - 1) // 정규식 아님 — 글자 그대로 센다(cancel_screen.deduction_counts 와 같다)
 const dedUp = (b0, b1) => { const a = dedCounts(b0), z = dedCounts(b1); return z.some((n, i) => n > a[i]) }
+// 실패 증거: 지금 화면의 주소·버튼 글자·본문 앞부분(12-06, 확인 버튼 0개 원인 실측용)
+const peek = async () => { const t1 = await tree(); return (await page.url()).replace(/^https?:\/\/[^/]+/, '').split('?')[0] + ' [' + elems(t1).filter(e => /^(button|radio|link)$/.test(e.role) && e.t).slice(0, 15).map(e => e.t.slice(0, 20)).join('/') + '] ' + mask(body(t1)).slice(0, 150) }
 await open('https://www.lotteon.com/p/order/claim/orderDetail?odNo=' + no)
 try { await page.waitFor(/결제정보|로그인/, 10000) } catch (e) {}
 await sleep(800)
@@ -66,8 +67,8 @@ const body0 = body(t)
 // 1) 취소 버튼 1개 클릭(여기까지가 전체 가드)
 await page.click(firstBtns[0].id)
 R.clicked = true
-try { await page.waitFor(/취소|사유/, 8000) } catch (e) {}
-await sleep(1200)
+try { await page.waitFor(/사유|신청/, 15000) } catch (e) {}
+await sleep(1500)
 t = await tree()
 const isNew = e => !pre.has(e.id)
 const newExact = async labels => exact(await labeled(labels), labels).filter(isNew)
@@ -87,8 +88,8 @@ else {
     const fin = await newExact(CONFIRM)
     if (fin.length === 1) {
       await page.click(fin[0].id); steps.push('확인 ' + fin[0].t); await sleep(1500); t = await tree()
-      if (/하시겠습니까|할까요|하시겠어요/.test(body(t))) { const ok = await newExact(['확인']); if (ok.length === 1) { await page.click(ok[0].id); steps.push('확인창'); await sleep(1500) } }
-    } else steps.push('확인 버튼 후보 ' + fin.length + '개 — 안 누름')
+      if (/하시겠습니까|할까요|하시겠어요/.test(body(t))) { const ok = await newExact(['확인']); if (ok.length === 1) { await page.click(ok[0].id); steps.push('확인창'); await sleep(1500); steps.push('창후 ' + await peek()) } }
+    } else steps.push('확인 버튼 후보 ' + fin.length + '개 — 안 누름 · 화면 ' + await peek())
   }
 }
 // 4) 상세를 다시 읽어 after_state

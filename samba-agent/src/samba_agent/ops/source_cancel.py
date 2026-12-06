@@ -175,7 +175,7 @@ def decide(item: RobotCancelItem, screen: dict[str, object] | None) -> tuple[str
     # 5) check 는 읽기 전용 — 다시 취소 가능 상태면 누르지 않고 사람(또는 삼바의 cancel 재선점)에게 넘긴다
     #    (접수 재확인에서 판매자가 되돌렸거나, 클릭 도중 로봇이 죽어 claimed 로 남았던 건)
     if item.mode == 'check' and state == 'cancellable':
-        return 'failed', '재확인 중 다시 취소 가능 상태 — 사람 확인'
+        return 'failed', '다시 취소 가능 상태 — 판매자가 취소 요청을 거절했거나 접수가 안 됨, 사람 확인'
     # 6) 눌렀으면 되읽은 상태로만 성공을 친다
     if item.mode == 'cancel' and _flag(screen, 'clicked'):
         after = str(screen.get('after_state') or '')

@@ -104,7 +104,7 @@ def test_decide_check모드에서_취소가능이면_누르지_않고_failed다(
     # 통제자 판정: check 화면은 절대 클릭으로 이어지지 않는다 — 삼바가 cancel 로 다시 내주거나 사람에게
     assert decide(_item(mode='check'), _screen()) == (
         'failed',
-        '재확인 중 다시 취소 가능 상태 — 사람 확인',
+        '다시 취소 가능 상태 — 판매자가 취소 요청을 거절했거나 접수가 안 됨, 사람 확인',
     )
 
 
@@ -255,7 +255,7 @@ def test_reclaimed_row_checks_first():
         'mode': 'check',
         'reason_text': '단순 변심',
     }
-    assert wave.results == [('rc_1', 'failed', '재확인 중 다시 취소 가능 상태 — 사람 확인')]
+    assert wave.results == [('rc_1', 'failed', '다시 취소 가능 상태 — 판매자가 취소 요청을 거절했거나 접수가 안 됨, 사람 확인')]
     assert notify.cards == []
 
 
