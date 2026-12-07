@@ -38,7 +38,16 @@ CASES = [
     # 이 화면엔 '룰루레몬 상품은 교환이 제한됩니다' 안내가 있다 — 낱말 '교환'만으로 발송 판정하지 않는다
     ('musinsa_preparing', 'musinsa', '202611252204370014', True, True, 1, 'cancellable', 1),
     # 취소 요청을 넣은 뒤: '취소 요청 판매자 확인 후 처리 예정' + '취소 상세' 버튼
-    ('musinsa_cancel_requested', 'musinsa', '202611252127200001', True, True, 1, 'cancel_pending', 0),
+    (
+        'musinsa_cancel_requested',
+        'musinsa',
+        '202611252127200001',
+        True,
+        True,
+        1,
+        'cancel_pending',
+        0,
+    ),
     ('fashionplus_cancellable', 'fashionplus', '142874265', True, True, 1, 'cancellable', 1),
     ('fashionplus_shipped', 'fashionplus', '142844116', True, True, 1, 'shipped', 0),
     ('fashionplus_cancelled', 'fashionplus', '142799733', True, True, 1, 'already_cancelled', 0),
@@ -115,7 +124,15 @@ def test_모르는_사이트는_unknown() -> None:
 
 
 def test_규칙표는_6사이트() -> None:
-    assert set(SITE_KEYS) == {'musinsa', 'lotteon', 'abc', 'fashionplus', 'gsshop', 'thehyundai'}
+    assert set(SITE_KEYS) == {
+        'musinsa',
+        'lotteon',
+        'abc',
+        'fashionplus',
+        'gsshop',
+        'thehyundai',
+        'cm29',
+    }
     for key in SITE_KEYS:
         r = SITE_RULES[key]
         assert r['buttons'], (
@@ -125,7 +142,14 @@ def test_규칙표는_6사이트() -> None:
 
 def test_검증된_사이트는_무신사_롯데온_패플_더현대_ABC() -> None:
     # 패플·더현대·ABC는 12-07 사장님 시범으로 취소 화면을 실측해 켰다(ABC는 로봇이 화면을 열지 않는 것은 그대로)
-    assert {k for k, v in SITE_VERIFIED.items() if v} == {'musinsa', 'lotteon', 'fashionplus', 'thehyundai', 'abc'}
+    assert {k for k, v in SITE_VERIFIED.items() if v} == {
+        'musinsa',
+        'lotteon',
+        'fashionplus',
+        'thehyundai',
+        'abc',
+        'cm29',
+    }
     assert set(SITE_VERIFIED) == set(SITE_KEYS)
 
 
@@ -185,12 +209,16 @@ def test_JS_규칙표가_파이썬과_같다(key: str) -> None:
     # 확인 후보는 클릭 전 id 집합에 없는 것만 — 주소 변경 예외 없음
     if key == 'thehyundai':
         # 더현대는 화면 안 창 흐름(12-07 실측) — 환불금액·차감 0원을 확인하고, '취소 불가' 창이면 멈춘다
-        assert "/차감금액 0원/" in code and '취소 불가' in code
+        assert '/차감금액 0원/' in code and '취소 불가' in code
         return
     if key == 'fashionplus':
         # 패플은 화면마다 새 문서(12-07 실측) — 주소로 단계를 확인하고 정확한 글자 1개일 때만 누른다
         assert 'at(/select-order-item/)' in code and 'at(/write-info/)' in code
-        assert "/차감금액 - 0 /" in code
+        assert '/차감금액 - 0 /' in code
+        return
+    if key == 'cm29':
+        # 29CM은 확인 단계 환불 안내문에 '차감'이 늘 있어 결제 금액 = 환불예정금액으로 본다(12-07 실측)
+        assert 'paid !== ref' in code and 'wait(/취소 사유 작성/)' in code
         return
     if key == 'abc':
         # ABC는 상세 → 취소 신청 화면(새 문서, 12-07 실측) — 주소·주문번호·환불금액을 확인하고 정확한 글자 1개일 때만 누른다

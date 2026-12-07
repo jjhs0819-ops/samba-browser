@@ -261,6 +261,16 @@
     ]
   },
   {
+    "name": "cm29_order_cancel",
+    "host": "www.29cm.co.kr",
+    "description": "29CM 주문상세 판정·취소(12-07 사장님 시범 실측)",
+    "params": [
+      "source_order_no — 소싱처 주문번호(ORD…)",
+      "profile — 키마스터 계정 라벨(구매 계정)",
+      "mode — 'check'(읽기만, 기본) | 'cancel'(조건 충족 시 1번 클릭)"
+    ]
+  },
+  {
     "name": "cm29_order_detail",
     "host": "",
     "description": "소싱처(29CM) 계정 profile 의 주문 상세에서 주문번호 source_order_no 의 주문을 열어 {source_order_no, status, paid(결제 금액 숫자), points_used(사용한 적립금·포인트 숫자, 없으면 0), reward(후기 적립을 뺀 이번 주문 적립·포인트 합계 숫자 — 머니 결제 적립·등급 적립·구매 적립 포인트·네이버페이 적립 포인트 등, 없으면 0), card(결제 수단과 카드사",
