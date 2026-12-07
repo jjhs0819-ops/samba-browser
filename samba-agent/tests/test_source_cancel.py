@@ -417,14 +417,14 @@ def test_소싱처_id는_대소문자를_가리지_않는다():
     assert script.calls[0][0] == 'musinsa_order_cancel'
 
 
-def test_실제_sources_yaml_더현대는_thehyundai_키이고_미검증이라_읽기만_한다():
+def test_실제_sources_yaml_더현대는_thehyundai_키이고_검증_사이트다():
     # 회귀: 가짜 표가 THEHYUNDAI→hmall 로 돼 있던 실수. 실제 표를 읽어 고정한다
     real = default_sources()
     src = real.by_id('THEHYUNDAI')
     assert src is not None and src.key == 'thehyundai' and src.id == 'TheHyundai'
-    # [2026-12-06] 미검증 사이트는 누르지 않고 화면만 읽는다(mode=check) — 이미 취소면 그대로 회신
+    # [2026-12-07] 사장님 시범 실측으로 검증 사이트 — 삼바가 내준 모드 그대로 부른다. 이미 취소면 그대로 회신
     wave = _Wave([_item(source_site='THEHYUNDAI')])
-    script = _Script({'check': _screen(state='already_cancelled')})
+    script = _Script({'check': _screen(state='already_cancelled'), 'cancel': _screen(state='already_cancelled')})
     runner = SourceCanceller(
         wave,  # type: ignore[arg-type]
         script,
@@ -438,7 +438,7 @@ def test_실제_sources_yaml_더현대는_thehyundai_키이고_미검증이라_�
     )
     assert runner.run_once() == ['already_cancelled']
     assert [c[0] for c in script.calls] == ['thehyundai_order_cancel']
-    assert all(c[1]['mode'] == 'check' for c in script.calls)
+    assert all(c[1]['mode'] == 'cancel' for c in script.calls)
 
 
 def test_구매_계정을_못_정하면_failed다():
@@ -486,7 +486,7 @@ def test_삼바_발송_사전판정은_계정_결정과_스크립트_없이_ship
     assert script.calls == []
 
 
-@pytest.mark.parametrize('site', ['GSShop', 'THEHYUNDAI'])  # 패플은 12-07 실측 후 검증 사이트
+@pytest.mark.parametrize('site', ['GSShop'])  # 패플·더현대는 12-07 실측 후 검증 사이트
 def test_미검증_사이트는_누르지_않고_화면만_읽어_사람에게_넘긴다(site: str):
     # [2026-12-06] 미검증 사이트(SITE_VERIFIED False)는 cancel 행이어도 스크립트를 check 로만 부른다.
     # 취소 가능 화면이면 '직접 취소'(화면 요약 첨부)로 회신 — 첫 실패는 retry 라 카드 없음

@@ -123,16 +123,16 @@ def test_규칙표는_6사이트() -> None:
         )  # 취소 버튼 글자 목록은 비어 있으면 안 된다(없으면 어떤 화면도 안 누른다)
 
 
-def test_검증된_사이트는_무신사_롯데온_패플() -> None:
-    # 패플은 12-07 사장님 시범으로 취소 화면을 실측해 켰다
-    assert {k for k, v in SITE_VERIFIED.items() if v} == {'musinsa', 'lotteon', 'fashionplus'}
+def test_검증된_사이트는_무신사_롯데온_패플_더현대() -> None:
+    # 패플·더현대는 12-07 사장님 시범으로 취소 화면을 실측해 켰다
+    assert {k for k, v in SITE_VERIFIED.items() if v} == {'musinsa', 'lotteon', 'fashionplus', 'thehyundai'}
     assert set(SITE_VERIFIED) == set(SITE_KEYS)
 
 
 def test_미검증_사이트는_취소_가능_화면이어도_누르지_않는다() -> None:
     screen = {'login': True, 'found': True, 'items': 1, 'state': 'cancellable', 'buttons': 1}
     assert may_click('musinsa', screen) is True
-    for key in ('abc', 'gsshop', 'thehyundai'):
+    for key in ('abc', 'gsshop'):
         assert may_click(key, screen) is False, key
     # 검증 사이트도 조건 하나라도 빠지면 안 누른다
     for bad in (
@@ -183,6 +183,10 @@ def test_JS_규칙표가_파이썬과_같다(key: str) -> None:
     assert code.index('if (!VERIFIED) return done(') < first_click
     assert code.index('c.buttons === 1)) return done(') < first_click
     # 확인 후보는 클릭 전 id 집합에 없는 것만 — 주소 변경 예외 없음
+    if key == 'thehyundai':
+        # 더현대는 화면 안 창 흐름(12-07 실측) — 환불금액·차감 0원을 확인하고, '취소 불가' 창이면 멈춘다
+        assert "/차감금액 0원/" in code and '취소 불가' in code
+        return
     if key == 'fashionplus':
         # 패플은 화면마다 새 문서(12-07 실측) — 주소로 단계를 확인하고 정확한 글자 1개일 때만 누른다
         assert 'at(/select-order-item/)' in code and 'at(/write-info/)' in code

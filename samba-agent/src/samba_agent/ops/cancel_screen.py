@@ -109,15 +109,15 @@ SITE_RULES: dict[str, dict[str, object]] = {
         'cancel_pending': ['취소접수', '취소요청', '취소신청'],
         'cancellable': ['결제완료', '주문접수'],
     },
-    # 실측(profile buy-1): 배송완료 2건뿐. 결제완료·취소 화면과 버튼 글자 미확인 — 자동취소 대상에서 뺄 것
+    # 12-07 사장님 시범 실측: 결제완료 '취소하기' → 취소 후 상태 '주문취소'. 상품준비중도 '취소하기'가 있고, 이미 발송이면 선택 때 '취소 불가' 창이 뜬다(사장님 설명)
     'thehyundai': {
         'segment': (r'주문상품', r'배송지'),
         'items': r'원\s*\d+개',
-        'buttons': ['주문취소', '주문 취소'],
-        'shipped': ['배송완료', '배송중', '배송준비중', '상품준비중', '구매확정', '반품', '교환'],
-        'already_cancelled': ['취소완료'],
+        'buttons': ['취소하기'],
+        'shipped': ['배송완료', '배송중', '배송준비중', '구매확정', '반품', '교환'],
+        'already_cancelled': ['취소완료', '주문취소'],
         'cancel_pending': ['취소접수', '취소요청', '취소신청'],
-        'cancellable': ['결제완료', '주문완료', '주문접수'],
+        'cancellable': ['결제완료', '주문완료', '주문접수', '상품준비중'],
     },
 }
 SITE_KEYS: tuple[str, ...] = tuple(SITE_RULES)
@@ -130,7 +130,7 @@ SITE_VERIFIED: dict[str, bool] = {
     'abc': False,
     'fashionplus': True,  # 12-07 사장님 시범으로 취소 화면 실측
     'gsshop': False,
-    'thehyundai': False,
+    'thehyundai': True,  # 12-07 사장님 시범으로 취소 화면 실측
 }
 # 첫 클릭 뒤 '새로 나타난' 요소 중 정확한 글자로 1개일 때만 누르는 최종 확인 버튼 후보(전부 미확인 추정).
 # 첫 버튼 자신의 글자('주문 취소'·'취소하기')와 '다음' 같은 일반 글자는 넣지 않는다(리뷰 1차 판정 2)
@@ -141,7 +141,7 @@ SITE_CONFIRM: dict[str, list[str]] = {
     'abc': ['취소신청', '취소 신청', '신청하기'],
     'fashionplus': ['취소 신청'],  # 12-07 사장님 시범 실측: 사유 화면 제출 버튼
     'gsshop': ['취소신청', '취소 신청', '신청하기'],
-    'thehyundai': ['취소신청', '취소 신청', '신청하기'],
+    'thehyundai': ['취소 확인'],  # 12-07 실측: 사유 화면 제출 버튼(다음 화면 안 창 '확인')
 }
 _STATE_ORDER: tuple[str, ...] = ('shipped', 'already_cancelled', 'cancel_pending', 'cancellable')
 _ELEMENT = re.compile(r'^\[\d+\] (button|link|clickable) "([^"]*)"', re.MULTILINE)
