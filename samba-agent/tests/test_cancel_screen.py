@@ -182,6 +182,11 @@ def test_JS_규칙표가_파이썬과_같다(key: str) -> None:
     assert code.index('if (!VERIFIED) return done(') < first_click
     assert code.index('c.buttons === 1)) return done(') < first_click
     # 확인 후보는 클릭 전 id 집합에 없는 것만 — 주소 변경 예외 없음
+    if key == 'lotteon':
+        # 롯데온은 확인 버튼이 새 창(새 문서)에 있다(12-07 실측) — 그 창 주소를 확인하고 들어간 뒤에만 누른다
+        assert "/orderCancellationAccept/.test(x.url || '')" in code
+        assert "b2.includes('(1/1)')" in code
+        return
     assert 'const isNew = e => !pre.has(e.id)' in code
     assert 'url0' not in code
 
