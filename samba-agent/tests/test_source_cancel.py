@@ -598,7 +598,8 @@ def test_ABC는_화면도_열지_않고_바로_사람에게():
     script = _Script({'check': _screen(state='already_cancelled')})
     runner, _ = _runner(wave, script, ensure_login=login, ledger_account=lambda no: 'b1')
     assert runner.run_once() == ['failed']
-    assert wave.results == [('rc_1', 'failed', '미검증 사이트 — 직접 취소')]
+    # 12-07 실측으로 검증 사이트가 됐어도 열지 않는다
+    assert wave.results == [('rc_1', 'failed', '로봇이 열지 않는 사이트 — 직접 취소')]
     assert script.calls == [] and login.calls == []
 
 

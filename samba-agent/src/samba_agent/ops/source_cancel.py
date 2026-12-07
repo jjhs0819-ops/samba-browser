@@ -59,6 +59,7 @@ SHIPPED_BY_SAMBA_REASON = '삼바 송장/배송상태로 발송 확인'
 UNVERIFIED_SITE_REASON = '미검증 사이트 — 직접 취소'
 # 미검증이어도 화면 읽기조차 하지 않는 사이트 키(ABC 는 로봇 접속 금지 — 사장님 11-16 지시)
 NO_SCREEN_KEYS: frozenset[str] = frozenset({'abc'})
+NO_SCREEN_REASON = '로봇이 열지 않는 사이트 — 직접 취소'
 # 스크립트 전 키마스터 로그인이 안 된 건 — 사유에 계정 라벨만 적는다(도구 출력은 로그에만, 가려서)
 LOGIN_FAILED_REASON = '소싱처 로그인 실패({label})'
 
@@ -296,9 +297,10 @@ class SourceCanceller:
         # [2026-12-06] 버튼을 누르지 않고 화면만 읽어(mode=check) 소싱처 상태를 회신한다 —
         # 이미 취소·발송·접수면 그대로 알리고, 취소 가능이면 '직접 취소'로 사람에게(화면 기록은 버튼 글자 실측용).
         verified = bool(SITE_VERIFIED.get(src.key))
-        # ABC(그랜드스테이지 포함)는 사장님 지시로 로봇이 소싱처 화면을 아예 열지 않는다(11-16) — 바로 사람에게
-        if not verified and src.key in NO_SCREEN_KEYS:
-            return 'failed', UNVERIFIED_SITE_REASON
+        # ABC(그랜드스테이지 포함)는 사장님 지시로 로봇이 소싱처 화면을 아예 열지 않는다(11-16) — 바로 사람에게.
+        # 12-07 시범으로 취소 화면을 실측해 검증 사이트가 됐어도 사장님이 풀기 전까지 그대로 막는다
+        if src.key in NO_SCREEN_KEYS:
+            return 'failed', NO_SCREEN_REASON
         profile = resolve_profile(
             src,
             item.account_username,

@@ -123,16 +123,16 @@ def test_규칙표는_6사이트() -> None:
         )  # 취소 버튼 글자 목록은 비어 있으면 안 된다(없으면 어떤 화면도 안 누른다)
 
 
-def test_검증된_사이트는_무신사_롯데온_패플_더현대() -> None:
-    # 패플·더현대는 12-07 사장님 시범으로 취소 화면을 실측해 켰다
-    assert {k for k, v in SITE_VERIFIED.items() if v} == {'musinsa', 'lotteon', 'fashionplus', 'thehyundai'}
+def test_검증된_사이트는_무신사_롯데온_패플_더현대_ABC() -> None:
+    # 패플·더현대·ABC는 12-07 사장님 시범으로 취소 화면을 실측해 켰다(ABC는 로봇이 화면을 열지 않는 것은 그대로)
+    assert {k for k, v in SITE_VERIFIED.items() if v} == {'musinsa', 'lotteon', 'fashionplus', 'thehyundai', 'abc'}
     assert set(SITE_VERIFIED) == set(SITE_KEYS)
 
 
 def test_미검증_사이트는_취소_가능_화면이어도_누르지_않는다() -> None:
     screen = {'login': True, 'found': True, 'items': 1, 'state': 'cancellable', 'buttons': 1}
     assert may_click('musinsa', screen) is True
-    for key in ('abc', 'gsshop'):
+    for key in ('gsshop',):
         assert may_click(key, screen) is False, key
     # 검증 사이트도 조건 하나라도 빠지면 안 누른다
     for bad in (
@@ -191,6 +191,10 @@ def test_JS_규칙표가_파이썬과_같다(key: str) -> None:
         # 패플은 화면마다 새 문서(12-07 실측) — 주소로 단계를 확인하고 정확한 글자 1개일 때만 누른다
         assert 'at(/select-order-item/)' in code and 'at(/write-info/)' in code
         assert "/차감금액 - 0 /" in code
+        return
+    if key == 'abc':
+        # ABC는 상세 → 취소 신청 화면(새 문서, 12-07 실측) — 주소·주문번호·환불금액을 확인하고 정확한 글자 1개일 때만 누른다
+        assert 'wait(/create-cancel-claim-form/)' in code and '/배송비 0원/' in code
         return
     if key == 'lotteon':
         # 롯데온은 확인 버튼이 새 창(새 문서)에 있다(12-07 실측) — 그 창 주소를 확인하고 들어간 뒤에만 누른다
