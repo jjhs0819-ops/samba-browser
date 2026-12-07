@@ -1,5 +1,7 @@
 // ABC마트 취소 1:1 문의 — 사장님 12-07: 결제 뒤 조금 지나 '주문 취소' 버튼이 없거나 상품준비중이면 1:1 문의로 취소를 요청한다.
-// 제목 '<주문번호> 주문취소요청' · 내용 '주문취소요청' 만 · 상담유형 '주문/결제/취소' > '취소'(사장님 시범 문의와 같은 분류). 주문상품 조회 창은 쓰지 않는다.
+// 제목 '<주문번호> 주문취소요청' · 내용 '주문취소요청' 만 · 상담유형 '주문/결제/취소' > '취소'(사장님 시범 문의와 같은 분류).
+// 주문상품은 꼭 고른다(사장님 12-07): '주문상품 조회' 창은 상품마다 '주문번호…주문일' 한 덩어리 + '선택' 1개 — 그 주문번호 덩어리의 '선택'을 누르고
+// 칸에 '[ 주문번호 ]'가 들어갔는지 확인한다.
 // '나의 상담내역'에 같은 제목이 이미 있으면 다시 쓰지 않는다(exists). mode=check 는 찾기만 하고 절대 쓰지 않는다.
 // 인자 {source_order_no, profile, mode:'check'|'cancel'} · 반환 {source_order_no, status:'exists'|'sent'|'none'|'failed', note}
 const nz = s => String(s || '').replace(/\s+/g, ' ').trim()
@@ -40,6 +42,18 @@ const choose = async (re, l) => { const b = await box(re); if (b.length !== 1) r
 if (!(await choose(/상담유형/, '주문/결제/취소')) || !(await choose(/상세유형/, '취소'))) return done({ ...R, note: '상담유형 고르기 실패 · 화면 ' + await peek() })
 const cb = (await ls()).filter(e => e.role === 'combobox').map(e => e.t)
 if (!cb.includes('주문/결제/취소') || !cb.includes('취소')) return done({ ...R, note: '상담유형 확인 안 됨 · 화면 ' + await peek() })
+// 주문상품 고르기
+const q = async l => elems(String((await page.get({ query: l })).tree || '')).filter(e => e.t === l)
+const look = (await q('주문상품 조회')).filter(e => /^(link|button)$/.test(e.role))
+if (look.length !== 1) return done({ ...R, note: '주문상품 조회 버튼 ' + look.length + '개 · 화면 ' + await peek() })
+await page.click(look[0].id)
+let nos = []
+for (let i = 0; i < 20 && !nos.includes(no); i++) { await sleep(500); nos = [...body(await tree()).matchAll(/주문번호\s*([0-9A-Za-z]+)\s*주문일/g)].map(m => m[1]) }
+const at = nos.indexOf(no)
+const picks = (await q('선택')).filter(e => e.role === 'button')
+if (at < 0 || nos.lastIndexOf(no) !== at || picks.length < nos.length) return done({ ...R, note: '주문상품 창에서 주문번호 ' + (at < 0 ? '못 찾음' : '확인 안 됨') + ' · 덩어리 ' + nos.length + ' 선택 ' + picks.length })
+await page.click(picks[at].id); await sleep(1200)
+if (!(await ls()).some(e => e.role === 'textbox' && e.line.includes('[ ' + no + ' ]'))) return done({ ...R, note: '주문상품 칸에 주문번호가 안 들어감 · 화면 ' + await peek() })
 const tb = await ls()
 const tIn = tb.filter(e => e.role === 'textbox' && /^제목/.test(e.t))
 const cIn = tb.filter(e => e.role === 'textbox' && /^내용/.test(e.t))
