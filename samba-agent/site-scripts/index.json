@@ -99,12 +99,22 @@
   {
     "name": "abc_order_cancel",
     "host": "abcmart.a-rt.com",
-    "description": "abc 주문상세 판정(읽기). 미검증 사이트 — cancel 모드여도 누르지 않는다(VERIFIED=false)",
+    "description": "abc 주문상세 판정·취소(12-07 사장님 시범 실측). 버튼 없거나 상품준비중이면 need_inquiry=true",
     "params": [
       "source_order_no — 소싱처 주문번호",
       "profile — 키마스터 계정 라벨(구매 계정)",
       "mode — 'check'(읽기만, 기본) | 'cancel'(조건 충족 시 1번 클릭)",
       "reason_text — 취소 사유 글자(기본 '단순 변심', 사이트의 가장 가까운 항목으로 고른다)"
+    ]
+  },
+  {
+    "name": "abc_cancel_inquiry",
+    "host": "abcmart.a-rt.com",
+    "description": "취소 1:1 문의(제목 '<주문번호> 주문취소요청'·내용 '주문취소요청'). 같은 제목이 있으면 안 씀, check 는 찾기만",
+    "params": [
+      "source_order_no — 소싱처 주문번호",
+      "profile — 키마스터 계정 라벨(구매 계정)",
+      "mode — 'check'(찾기만, 기본) | 'cancel'(없으면 1번 접수)"
     ]
   },
   {

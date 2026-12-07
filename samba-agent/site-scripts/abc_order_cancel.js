@@ -1,9 +1,9 @@
-// ABC마트 주문취소 — 2026-12-07 사장님 시범으로 결제완료 1건 실제 취소(상세 → 취소 신청 화면 → 취소완료).
-// 상세 /mypage/order/read-order-detail '주문 취소'(옆 '주문 전체 취소') → /mypage/claim/create-cancel-claim-form('환불 예상 금액' · '취소사유 선택')
-// → '선택' → '변심' → '주문취소'(옆 '취소') → confirm '주문 취소를 하시겠습니까?' → alert '주문이 정상적으로 취소되었습니다.' → cancel-claim-detail '취소완료'.
-// 결제 직후에만 '주문 취소' 버튼이 있다. 조금 지나면 버튼이 없어 1:1 문의로만 취소된다(사장님 설명) — 버튼 없으면 누르지 않고 사람에게.
+// ABC마트 주문취소 — 2026-12-07 사장님 시범으로 결제완료 1건 실제 취소.
+// 상세 '주문 취소'(옆 '주문 전체 취소') → create-cancel-claim-form('환불 예상 금액') → '선택' → '변심' → 아래 칸에 '단순변심'
+// → '주문취소'(옆 '취소') → confirm·alert(앱이 자동 '예') → cancel-claim-detail '취소완료'.
+// 결제 직후에만 버튼이 있다. 버튼이 없거나 상품준비중이면 need_inquiry=true — 실행기가 abc_cancel_inquiry 로 1:1 문의를 남긴다(사장님 12-07).
 // mode=check 는 절대 누르지 않는다. mode=cancel 은 VERIFIED·login·found·items==1·state==cancellable·buttons==1 일 때만 1번 누른다.
-// 판정 규칙(RULES·CONFIRM·VERIFIED)은 samba_agent/ops/cancel_screen.py 의 SITE_RULES·SITE_CONFIRM·SITE_VERIFIED 와 같은 값 — 드리프트 테스트가 비교한다.
+// RULES·CONFIRM·VERIFIED 는 cancel_screen.py 의 SITE_RULES·SITE_CONFIRM·SITE_VERIFIED 와 같은 값(드리프트 테스트).
 const RULES = {"segment": ["주문/배송 상세", "주문자 정보"], "items": "(?:입금대기|결제완료|상품준비중|배송준비중|배송중|배송완료|수령완료|취소완료|취소접수)", "buttons": ["주문 취소"], "shipped": ["상품준비중", "배송준비중", "배송중", "배송완료", "수령완료", "픽업준비완료", "구매확정", "교환접수", "반품접수", "반품완료"], "already_cancelled": ["취소완료"], "cancel_pending": ["취소접수", "취소요청"], "cancellable": ["결제완료"]}
 const CONFIRM = ["주문취소"]
 const VERIFIED = true
@@ -38,7 +38,6 @@ const classify = (t, url) => {
   out.seg = seg
   return out
 }
-// 로그 증거: 상품 구간 시작 글자를 못 찾으면 본문 대신 요약만(고객 이름이 로그에 안 가게)
 const summary = c => '상태 ' + c.state + ' · 상품행 ' + c.items + ' · 버튼 ' + c.buttons
 const noteOf = c => summary(c)
 // page.get({}) 는 보이는 것부터 150개만 나열한다(src/shared/snapshot.ts) — 버튼 수·확인 버튼은 글자 검색(page.get({query}), 문서 전체·원래 id)으로 센다
@@ -52,14 +51,13 @@ const detail = async () => { await open('https://abcmart.a-rt.com/mypage/order/r
 await detail()
 let t = await tree()
 const c = classify(t, await page.url())
-// 취소 버튼 수는 문서 전체 글자 검색으로(150개 밖의 같은 버튼도 센다)
 const firstBtns = exact(await labeled(RULES.buttons), RULES.buttons)
 c.buttons = firstBtns.length
 Object.assign(R, { login: c.login, found: c.found, items: c.items, state: c.state, buttons: c.buttons, note: noteOf(c) })
-if (mode !== 'cancel') return done(R)
+R.need_inquiry = c.login && c.found && c.items === 1 && ((c.state === 'cancellable' && c.buttons === 0) || (/상품준비중|배송준비중/.test(c.seg) && !/배송중|배송완료|수령완료|픽업준비완료|구매확정|교환|반품/.test(c.seg)))
+if (mode !== 'cancel' || R.need_inquiry) return done(R)
 if (!VERIFIED) return done({ ...R, note: '조건 미충족 — 미검증 사이트: ' + summary(c) })
 if (!(c.login && c.found && c.items === 1 && c.state === 'cancellable' && c.buttons === 1)) return done({ ...R, note: '조건 미충족 — 누르지 않음: ' + noteOf(c) })
-// 정확한 글자의 요소가 역할별로 딱 1개일 때만 고른다(앞 역할 우선)
 const one = async (l, roles) => { const es = (await labeled([l])).filter(e => e.t === l); for (const r of roles) { const f = es.filter(e => e.role === r); if (f.length) return f.length === 1 ? f[0] : null } return null }
 const wait = async re => { for (let i = 0; i < 20; i++) { if (re.test(await page.url() + ' ' + body(await tree()))) return true; await sleep(500) } return false }
 const body0 = body(t)
@@ -79,12 +77,14 @@ else {
       await page.click(sel.id); await sleep(800)
       const opt = await one('변심', ['option', 'button', 'link', 'clickable', 'listitem'])
       if (opt) { await page.click(opt.id); await sleep(800) }
+      // 사유 아래 입력칸(최대 100자)에 '단순변심'(사장님 12-07)
+      const box = elems(await tree()).find(e => e.role === 'textbox' && e.key.includes('100자'))
+      if (box) { await page.type(box.id, '단순변심', false); await sleep(400) }
       const fin = exact(await labeled(CONFIRM), CONFIRM)
-      if (!opt || !/취소사유 변심/.test(body(await tree()))) steps.push('사유 변심 선택 안 됨 · 화면 ' + await peek())
+      if (!opt || !box || !/취소사유 변심/.test(body(await tree()))) steps.push('사유 변심·입력칸 확인 안 됨 · 화면 ' + await peek())
       else if (fin.length !== 1) steps.push('주문취소 버튼 ' + fin.length + '개 — 안 누름')
       else {
-        steps.push('사유 변심')
-        // confirm '주문 취소를 하시겠습니까?'·alert 는 앱이 자동 '예'
+        steps.push('사유 변심 단순변심')
         await page.click(fin[0].id); steps.push('확인 주문취소')
         if (!(await wait(/cancel-claim-detail|정상적으로 취소/))) steps.push('완료 화면 안 뜸 · 화면 ' + await peek())
       }

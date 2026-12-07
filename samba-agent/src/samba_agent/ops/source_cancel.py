@@ -57,9 +57,13 @@ SHIPPED_SHIPPING_STATUS_KEYWORDS: tuple[str, ...] = (
 )
 SHIPPED_BY_SAMBA_REASON = '삼바 송장/배송상태로 발송 확인'
 UNVERIFIED_SITE_REASON = '미검증 사이트 — 직접 취소'
-# 미검증이어도 화면 읽기조차 하지 않는 사이트 키(ABC 는 로봇 접속 금지 — 사장님 11-16 지시)
-NO_SCREEN_KEYS: frozenset[str] = frozenset({'abc'})
+# 화면 읽기조차 하지 않는 사이트 키 — 비어 있음(ABC 금지 11-16 지시는 사장님이 12-07 번복)
+NO_SCREEN_KEYS: frozenset[str] = frozenset()
 NO_SCREEN_REASON = '로봇이 열지 않는 사이트 — 직접 취소'
+# 취소 버튼이 없을 때 1:1 문의로 취소를 요청하는 사이트 — 스크립트 `<key>_cancel_inquiry`(사장님 12-07: ABC)
+INQUIRY_KEYS: frozenset[str] = frozenset({'abc'})
+INQUIRY_SENT_REASON = '1:1 문의로 취소 요청 남김'
+INQUIRY_EXISTS_REASON = '1:1 문의로 취소 요청 이미 있음'
 # 스크립트 전 키마스터 로그인이 안 된 건 — 사유에 계정 라벨만 적는다(도구 출력은 로그에만, 가려서)
 LOGIN_FAILED_REASON = '소싱처 로그인 실패({label})'
 
@@ -297,8 +301,6 @@ class SourceCanceller:
         # [2026-12-06] 버튼을 누르지 않고 화면만 읽어(mode=check) 소싱처 상태를 회신한다 —
         # 이미 취소·발송·접수면 그대로 알리고, 취소 가능이면 '직접 취소'로 사람에게(화면 기록은 버튼 글자 실측용).
         verified = bool(SITE_VERIFIED.get(src.key))
-        # ABC(그랜드스테이지 포함)는 사장님 지시로 로봇이 소싱처 화면을 아예 열지 않는다(11-16) — 바로 사람에게.
-        # 12-07 시범으로 취소 화면을 실측해 검증 사이트가 됐어도 사장님이 풀기 전까지 그대로 막는다
         if src.key in NO_SCREEN_KEYS:
             return 'failed', NO_SCREEN_REASON
         profile = resolve_profile(
@@ -324,7 +326,10 @@ class SourceCanceller:
                 return 'failed', f'{UNVERIFIED_SITE_REASON} ({LOGIN_FAILED_REASON.format(label=profile)})'
             return 'failed', LOGIN_FAILED_REASON.format(label=profile)
         if verified:
-            return decide(item, self._screen(src, item, profile, item.mode))
+            screen = self._screen(src, item, profile, item.mode)
+            if screen is not None and src.key in INQUIRY_KEYS and screen.get('need_inquiry') is True:
+                return self._inquiry(src, item, profile, screen)
+            return decide(item, screen)
         return read_only_outcome(item, self._screen(src, item, profile, 'check'))
 
     def _screen(
@@ -344,6 +349,38 @@ class SourceCanceller:
             json.dumps(screen, ensure_ascii=False) if screen is not None else 'null',
         )  # fmt: skip
         return screen if isinstance(screen, dict) else None
+
+    def _inquiry(
+        self, src: Source, item: RobotCancelItem, profile: str, screen: dict[str, object]
+    ) -> tuple[str, str]:
+        """취소 버튼이 없거나 상품준비중인 주문 — 1:1 문의로 취소를 요청한다(사장님 12-07, ABC).
+
+        같은 제목 문의가 이미 있거나 이번에 남겼으면 accepted(판매자 확인 대기). check 는 찾기만 하고,
+        문의가 없으면 화면 판정(decide)대로 둔다. cancel 에서 못 남기면 사람에게.
+        """
+        pre = precheck(item)
+        if pre is not None:
+            return pre
+        args: dict[str, object] = {
+            'source_order_no': item.sourcing_order_number,
+            'profile': profile,
+            'mode': item.mode,
+        }
+        res = self._run_script(f'{src.key}_cancel_inquiry', args)
+        _log.info(
+            '취소 문의 %s %s %s mode=%s %s',
+            src.id, item.order_number, item.sourcing_order_number, item.mode,
+            json.dumps(res, ensure_ascii=False) if res is not None else 'null',
+        )  # fmt: skip
+        status = res.get('status') if isinstance(res, dict) else None
+        if status == 'sent':
+            return 'accepted', INQUIRY_SENT_REASON
+        if status == 'exists':
+            return 'accepted', INQUIRY_EXISTS_REASON
+        if item.mode != 'cancel':
+            return decide(item, screen)
+        note = str(res.get('note') or '') if isinstance(res, dict) else ''
+        return 'failed', f'1:1 문의 남기기 실패 {note}'.strip()
 
     def _announce(self, item: RobotCancelItem, outcome: str, reason: str, state: str) -> None:
         """카드는 (회신 outcome, 돌아온 state) 로 고른다 — 반영된 회신에만 1통.

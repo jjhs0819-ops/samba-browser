@@ -592,15 +592,80 @@ def test_로그인_뒤에도_화면이_login_false면_그대로_failed이고_다
     assert len(script.calls) == 1
 
 
-def test_ABC는_화면도_열지_않고_바로_사람에게():
-    login = _Login()
+class _ByName:
+    """run_script 가짜 — 스크립트 이름별로 돌려줄 값을 정한다(취소 화면 · 1:1 문의)."""
+
+    def __init__(self, by_name: dict[str, dict[str, object] | None]) -> None:
+        self.by_name = by_name
+        self.calls: list[tuple[str, dict[str, object]]] = []
+
+    def __call__(self, name: str, args: dict[str, object]) -> dict[str, object] | None:
+        self.calls.append((name, dict(args)))
+        return self.by_name.get(name)
+
+
+def test_ABC는_12_07부터_화면을_열고_버튼이_있으면_누른다():
+    # 11-16 'ABC 화면 열지 않음' 지시는 사장님이 12-07 번복
     wave = _Wave([_item(source_site='GrandStage')])
-    script = _Script({'check': _screen(state='already_cancelled')})
-    runner, _ = _runner(wave, script, ensure_login=login, ledger_account=lambda no: 'b1')
+    script = _ByName({'abc_order_cancel': _screen(clicked=True, after_state='already_cancelled')})
+    runner, _ = _runner(wave, script, ledger_account=lambda no: 'b1')  # type: ignore[arg-type]
+    assert runner.run_once() == ['cancelled']
+    assert [c[0] for c in script.calls] == ['abc_order_cancel']
+
+
+def test_ABC_버튼이_없으면_1대1_문의를_남기고_접수로_회신한다():
+    wave = _Wave([_item(source_site='GrandStage')])
+    script = _ByName(
+        {
+            'abc_order_cancel': _screen(buttons=0, need_inquiry=True),
+            'abc_cancel_inquiry': {'status': 'sent', 'note': None},
+        }
+    )
+    runner, _ = _runner(wave, script, ledger_account=lambda no: 'b1')  # type: ignore[arg-type]
+    assert runner.run_once() == ['accepted']
+    assert wave.results == [('rc_1', 'accepted', '1:1 문의로 취소 요청 남김')]
+    assert script.calls[1] == (
+        'abc_cancel_inquiry',
+        {'source_order_no': 'M20261028777', 'profile': 'b1', 'mode': 'cancel'},
+    )
+
+
+def test_ABC_문의가_이미_있으면_다시_쓰지_않고_접수로_본다():
+    wave = _Wave([_item(source_site='GrandStage', mode='check')])
+    script = _ByName(
+        {
+            'abc_order_cancel': _screen(state='shipped', buttons=0, need_inquiry=True),
+            'abc_cancel_inquiry': {'status': 'exists', 'note': None},
+        }
+    )
+    runner, _ = _runner(wave, script, ledger_account=lambda no: 'b1')  # type: ignore[arg-type]
+    assert runner.run_once() == ['accepted']
+    assert wave.results == [('rc_1', 'accepted', '1:1 문의로 취소 요청 이미 있음')]
+
+
+def test_ABC_check_에서_문의가_없으면_화면_판정대로():
+    wave = _Wave([_item(source_site='GrandStage', mode='check')])
+    script = _ByName(
+        {
+            'abc_order_cancel': _screen(state='shipped', buttons=0, need_inquiry=True),
+            'abc_cancel_inquiry': {'status': 'none', 'note': None},
+        }
+    )
+    runner, _ = _runner(wave, script, ledger_account=lambda no: 'b1')  # type: ignore[arg-type]
+    assert runner.run_once() == ['shipped']
+
+
+def test_ABC_문의를_못_남기면_사람에게():
+    wave = _Wave([_item(source_site='GrandStage')])
+    script = _ByName(
+        {
+            'abc_order_cancel': _screen(buttons=0, need_inquiry=True),
+            'abc_cancel_inquiry': {'status': 'failed', 'note': '접수 버튼 0개 — 안 누름'},
+        }
+    )
+    runner, _ = _runner(wave, script, ledger_account=lambda no: 'b1')  # type: ignore[arg-type]
     assert runner.run_once() == ['failed']
-    # 12-07 실측으로 검증 사이트가 됐어도 열지 않는다
-    assert wave.results == [('rc_1', 'failed', '로봇이 열지 않는 사이트 — 직접 취소')]
-    assert script.calls == [] and login.calls == []
+    assert wave.results == [('rc_1', 'failed', '1:1 문의 남기기 실패 접수 버튼 0개 — 안 누름')]
 
 
 def test_사전판정과_계정_미정은_로그인을_부르지_않는다():
