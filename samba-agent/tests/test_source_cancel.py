@@ -486,7 +486,7 @@ def test_삼바_발송_사전판정은_계정_결정과_스크립트_없이_ship
     assert script.calls == []
 
 
-@pytest.mark.parametrize('site', ['FashionPlus', 'GSShop', 'THEHYUNDAI'])
+@pytest.mark.parametrize('site', ['GSShop', 'THEHYUNDAI'])  # 패플은 12-07 실측 후 검증 사이트
 def test_미검증_사이트는_누르지_않고_화면만_읽어_사람에게_넘긴다(site: str):
     # [2026-12-06] 미검증 사이트(SITE_VERIFIED False)는 cancel 행이어도 스크립트를 check 로만 부른다.
     # 취소 가능 화면이면 '직접 취소'(화면 요약 첨부)로 회신 — 첫 실패는 retry 라 카드 없음

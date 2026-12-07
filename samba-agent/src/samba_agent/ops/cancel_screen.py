@@ -128,7 +128,7 @@ SITE_VERIFIED: dict[str, bool] = {
     'musinsa': True,
     'lotteon': True,
     'abc': False,
-    'fashionplus': False,
+    'fashionplus': True,  # 12-07 사장님 시범으로 취소 화면 실측
     'gsshop': False,
     'thehyundai': False,
 }
@@ -139,7 +139,7 @@ SITE_CONFIRM: dict[str, list[str]] = {
     'musinsa': ['취소 요청하기 (1개)', '취소하기 (1개)', '주문 취소하기 (1개)'],
     'lotteon': ['취소요청'],  # 12-07 사장님 시범 실측: 새 창 '취소 접수'의 제출 버튼
     'abc': ['취소신청', '취소 신청', '신청하기'],
-    'fashionplus': ['취소 신청', '취소신청', '신청하기'],
+    'fashionplus': ['취소 신청'],  # 12-07 사장님 시범 실측: 사유 화면 제출 버튼
     'gsshop': ['취소신청', '취소 신청', '신청하기'],
     'thehyundai': ['취소신청', '취소 신청', '신청하기'],
 }
