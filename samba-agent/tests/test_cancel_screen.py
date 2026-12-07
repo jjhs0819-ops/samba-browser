@@ -132,6 +132,7 @@ def test_규칙표는_6사이트() -> None:
         'gsshop',
         'thehyundai',
         'cm29',
+        'shoemaker',
     }
     for key in SITE_KEYS:
         r = SITE_RULES[key]
@@ -149,6 +150,7 @@ def test_검증된_사이트는_무신사_롯데온_패플_더현대_ABC() -> No
         'thehyundai',
         'abc',
         'cm29',
+        'shoemaker',
     }
     assert set(SITE_VERIFIED) == set(SITE_KEYS)
 
@@ -173,7 +175,9 @@ def test_미검증_사이트는_취소_가능_화면이어도_누르지_않는�
 def test_확인_버튼_후보에_첫_버튼_글자와_일반_글자가_없다() -> None:
     for key in SITE_KEYS:
         for label in SITE_CONFIRM[key]:
-            assert label not in SITE_RULES[key]['buttons'], (key, label)  # type: ignore[operator]
+            # 슈마커는 안 창 제출 버튼이 첫 버튼과 같은 '주문취소'(12-07 실측) — JS 가 클릭 전 id 에 없던 것만 누른다
+            if key != 'shoemaker':
+                assert label not in SITE_RULES[key]['buttons'], (key, label)  # type: ignore[operator]
             assert label not in ('다음', '확인', '취소'), (key, label)
 
 
@@ -203,7 +207,8 @@ def test_JS_규칙표가_파이썬과_같다(key: str) -> None:
     assert _js_const(code, 'VERIFIED') is SITE_VERIFIED[key]
     assert _js_const(code, 'DED') == list(DEDUCTION_PATTERNS)
     # 미검증 가드와 전체 가드(buttons==1)가 첫 클릭보다 앞에 있다
-    first_click = code.index('page.click(')
+    # 슈마커는 목록 링크를 눌러야 상세가 열린다(같은 화면 안, 12-07 실측) — 취소 버튼 첫 클릭을 기준으로 본다
+    first_click = code.index('page.click(firstBtns' if key == 'shoemaker' else 'page.click(')
     assert code.index('if (!VERIFIED) return done(') < first_click
     assert code.index('c.buttons === 1)) return done(') < first_click
     # 확인 후보는 클릭 전 id 집합에 없는 것만 — 주소 변경 예외 없음
@@ -215,6 +220,10 @@ def test_JS_규칙표가_파이썬과_같다(key: str) -> None:
         # 패플은 화면마다 새 문서(12-07 실측) — 주소로 단계를 확인하고 정확한 글자 1개일 때만 누른다
         assert 'at(/select-order-item/)' in code and 'at(/write-info/)' in code
         assert '/차감금액 - 0 /' in code
+        return
+    if key == 'shoemaker':
+        # 슈마커는 같은 화면 안 창(12-07 실측) — 창 버튼 글자가 첫 버튼과 같아 클릭 전에 없던 것만, 결제 금액 = 환불예상금액
+        assert 'const isNew = e => !pre.has(e.id)' in code and 'paid !== ref' in code
         return
     if key == 'cm29':
         # 29CM은 확인 단계 환불 안내문에 '차감'이 늘 있어 결제 금액 = 환불예정금액으로 본다(12-07 실측)

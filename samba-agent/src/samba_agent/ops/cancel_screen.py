@@ -131,6 +131,18 @@ SITE_RULES: dict[str, dict[str, object]] = {
         'cancel_pending': ['취소요청', '취소신청', '취소처리중'],
         'cancellable': ['결제완료'],
     },
+    # 12-07 사장님 시범 실측: 목록 링크로 연 같은 화면 안 상세 '주문 상세 내역 주문취소 … 수량 : 1 … 현재 결제완료 단계입니다'.
+    # 단계표(주문접수 결제완료 상품준비중 출고완료 배송완료)는 '단계입니다' 뒤라 구간 밖. 취소되면 목록에서 빠지고
+    # 취소/교환/반품 목록에 '취소완료'. 상품준비중은 화면 미확인이라 어느 목록에도 없다 → 사람에게
+    'shoemaker': {
+        'segment': (r'주문 상세 내역', r'단계입니다'),
+        'items': r'수량 : \d+',
+        'buttons': ['주문취소'],
+        'shipped': ['출고완료', '배송중', '배송완료', '구매확정', '교환', '반품'],
+        'already_cancelled': ['취소완료'],
+        'cancel_pending': ['취소접수', '취소요청', '취소신청'],
+        'cancellable': ['결제완료'],
+    },
 }
 SITE_KEYS: tuple[str, ...] = tuple(SITE_RULES)
 # 공제·수수료 글자 — 첫 클릭 뒤 전체 본문에서 이 글자의 개수가 클릭 전보다 늘면 더 가지 않는다(리뷰 2차 판정 B)
@@ -144,6 +156,7 @@ SITE_VERIFIED: dict[str, bool] = {
     'gsshop': False,
     'thehyundai': True,  # 12-07 사장님 시범으로 취소 화면 실측
     'cm29': True,  # 12-07 사장님 시범으로 취소 화면 실측
+    'shoemaker': True,  # 12-07 사장님 시범으로 취소 화면 실측
 }
 # 첫 클릭 뒤 '새로 나타난' 요소 중 정확한 글자로 1개일 때만 누르는 최종 확인 버튼 후보(전부 미확인 추정).
 # 첫 버튼 자신의 글자('주문 취소'·'취소하기')와 '다음' 같은 일반 글자는 넣지 않는다(리뷰 1차 판정 2)
@@ -156,6 +169,8 @@ SITE_CONFIRM: dict[str, list[str]] = {
     'gsshop': ['취소신청', '취소 신청', '신청하기'],
     'thehyundai': ['취소 확인'],  # 12-07 실측: 사유 화면 제출 버튼(다음 화면 안 창 '확인')
     'cm29': ['취소 접수 하기'],  # 12-07 실측: 취소정보 확인 단계 제출 버튼
+    # 12-07 실측: 안 창 제출 버튼 — 첫 버튼과 같은 글자라 JS 는 클릭 전 id 에 없던 것만 누른다
+    'shoemaker': ['주문취소'],
 }
 _STATE_ORDER: tuple[str, ...] = ('shipped', 'already_cancelled', 'cancel_pending', 'cancellable')
 _ELEMENT = re.compile(r'^\[\d+\] (button|link|clickable) "([^"]*)"', re.MULTILINE)

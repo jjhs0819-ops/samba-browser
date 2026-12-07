@@ -1114,6 +1114,16 @@
     ]
   },
   {
+    "name": "shoemaker_order_cancel",
+    "host": "www.shoemarker.co.kr",
+    "description": "슈마커 주문상세 판정·취소(12-07 사장님 시범 실측)",
+    "params": [
+      "source_order_no — 소싱처 주문번호(C…)",
+      "profile — 키마스터 계정 라벨(구매 계정)",
+      "mode — 'check'(읽기만, 기본) | 'cancel'(조건 충족 시 1번 클릭)"
+    ]
+  },
+  {
     "name": "shoemaker_order_detail",
     "host": "www.shoemarker.co.kr",
     "description": "슈마커 마이페이지 주문 상세에서 source_order_no 주문의 {source_order_no,status,paid,points_used,reward,points_reward,card}를 읽는다. 슈머니 적립이 상세에 안 보이면 reward 0(주문서 적립을 쓰게).",
