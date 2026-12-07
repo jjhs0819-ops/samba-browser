@@ -39,6 +39,13 @@ import { formatDialogNote } from '../browser/dialogs'
 import { promises as fsp } from 'fs'
 import { dirname, isAbsolute, resolve as resolvePath } from 'path'
 import { ensureDebuggerAttached, keepDebuggerAttached } from '../browser/emulation'
+import {
+  buildLhExtendScript,
+  isLhDryRun,
+  isLhPartnersUrl,
+  lhExtendInputSchema,
+  LH_PARTNERS_HOST
+} from './lottehome-extend'
 import { createOcrTool, ocrDigitInRegion, resolveKeypadDigits, type DigitRead } from './tools-ocr'
 import {
   createPayTool,
@@ -2057,6 +2064,40 @@ overlays left: ${after.length}${kept}`
       })
   )
 
+  // 롯데홈 파트너스 발송약정연장 신청. run_js 는 페이지 밖이라 넥사크로 앱 값·세션에 닿지 못해,
+  // 고정 스크립트(lottehome-extend.ts)만 파트너스 주소의 탭에 넣는다. 기본은 확인만(dry_run)
+  const lottehomeExtend = tool(
+    'lottehome_extend',
+    '롯데홈 파트너스 탭(사람이 로그인해 둔 것)에서 주문일련번호별 발송약정연장을 신청한다(최대 10건). ' +
+      'dry_run 기본 true = 대상 조회·연장일 계산만. 신청은 dry_run:false. ' +
+      '결과 result: DRY·OK·FAIL·SKIP(대상 아님)·BLOCKED(롯데홈이 막음, why)·ALREADY·LOGIN(로그인 필요)·ERROR.',
+    lhExtendInputSchema,
+    (args) => {
+      const dry = isLhDryRun(args)
+      const label = `스크립트 실행: 롯데홈 연장 ${args.sns.length}건${dry ? ' (확인만)' : ''}`
+      return guard(label, async () => {
+        if (ctx.mode === 'read_only') return READ_ONLY_REFUSAL
+        const tab = activeOr(ctx)
+        if (!tab) return 'no active tab'
+        if (!isLhPartnersUrl(tab.view.webContents.getURL())) {
+          return `refused: 활성 탭이 ${LH_PARTNERS_HOST} 가 아님`
+        }
+        if (!dry) {
+          // 롯데홈에 실제 신청이 들어가므로 채팅 모드에서는 확인을 받는다(브릿지는 자동 승인)
+          const ok = await ctx.confirm(`롯데홈 발송약정연장 신청 ${args.sns.length}건`, 'danger')
+          if (!ok) return 'denied by user'
+        }
+        try {
+          const script = buildLhExtendScript(args)
+          const res: unknown = await tab.view.webContents.executeJavaScript(script, true)
+          return JSON.stringify(res)
+        } catch (e) {
+          return `error: ${e instanceof Error ? e.message : String(e)}`
+        }
+      })
+    }
+  )
+
   const wait = tool(
     'wait',
     'Wait up to 5000 ms for the page to settle.',
@@ -2723,6 +2764,7 @@ ${submittedNote}`
     setDownloadDir,
     listDownloads,
     fetchUrl,
+    lottehomeExtend,
     wait,
     newTab,
     listTabs,
@@ -2767,6 +2809,7 @@ export const SAMBA_TOOL_NAMES = [
   'set_download_dir',
   'list_downloads',
   'fetch_url',
+  'lottehome_extend',
   'wait',
   'new_tab',
   'list_tabs',
