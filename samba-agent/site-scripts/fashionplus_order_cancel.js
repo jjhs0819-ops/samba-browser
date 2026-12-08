@@ -1,12 +1,11 @@
-// 패션플러스 주문취소(2026-10-28 실측: 결제완료 화면의 링크 "주문 취소"(/mypage/order/cancel/<번호>/select-order-item) · 배송중 · 배송완료(2상품) · 환불완료).
-// 링크 뒤는 상품 선택 → 사유 → 신청의 여러 단계로 보이며 미확인 — 1단계 이상 못 가면 failed(사람 확인). 확인창 문구 미확인.
-// 인자 {source_order_no, profile, mode:'check'|'cancel', reason_text} · 반환 {source_order_no, login, found, items, state, buttons, clicked, after_state, note}
+// 패션플러스 주문취소(2026-10-28 실측: 결제완료 화면의 링크 "주문 취소" · 배송중 · 배송완료(2상품) · 환불완료).
+// 2026-12-07 사장님 시범 실측(결제완료 1건 실제 취소): 상세 '주문 취소' → /mypage/order/cancel/<번호>/select-order-item('전체취소' 체크 → '다음')
+// → /write-info(사유 라디오 '단순변심' · '차감금액 - 0' → '취소 신청') → 화면 안 창 '취소할게요'(옆 '닫기') → /mypage/order/cancel/complete → 상세 '취소완료'. 화면마다 새 문서.
 // mode=check 는 절대 누르지 않는다. mode=cancel 은 VERIFIED·login·found·items==1·state==cancellable·buttons==1 일 때만 1번 누른다.
 // 판정 규칙(RULES·CONFIRM·VERIFIED)은 samba_agent/ops/cancel_screen.py 의 SITE_RULES·SITE_CONFIRM·SITE_VERIFIED 와 같은 값 — 드리프트 테스트가 비교한다.
-// 앱은 자동화(full) 모드에서 페이지의 confirm() 을 자동 '예' 한다(src/main/browser/dialogs.ts) — 첫 클릭이 전체 가드 뒤라 사이트 확인창과 같은 뜻으로 본다(리뷰 1차 판정).
 const RULES = {"segment": ["상품 정보", "최종 결제금액"], "items": "\\s\\d+개\\s", "buttons": ["주문 취소"], "shipped": ["배송준비중", "상품준비중", "배송중", "배송완료", "구매확정", "반품 신청", "교환 신청", "수취 확인"], "already_cancelled": ["취소완료", "환불완료"], "cancel_pending": ["취소신청", "취소접수", "취소요청"], "cancellable": ["결제완료"]}
-const CONFIRM = ["취소 신청", "취소신청", "신청하기"]
-const VERIFIED = false
+const CONFIRM = ["취소 신청"]
+const VERIFIED = true
 const nz = s => String(s || '').replace(/\s+/g, ' ').trim()
 const no = nz(args.source_order_no || args.orderNo).replace(/[^0-9A-Za-z]/g, '')
 const mode = args.mode === 'cancel' ? 'cancel' : 'check'
@@ -47,6 +46,7 @@ const labeled = async labels => { const seen = new Map(); for (const q of new Se
 const DED = ["공제", "취소 수수료", "위약금", "차감"]
 const dedCounts = s => DED.map(p => s.split(p).length - 1) // 정규식 아님 — 글자 그대로 센다(cancel_screen.deduction_counts 와 같다)
 const dedUp = (b0, b1) => { const a = dedCounts(b0), z = dedCounts(b1); return z.some((n, i) => n > a[i]) }
+const peek = async () => { const t1 = await tree(); return (await page.url()).replace(/^https?:\/\/[^/]+/, '').split('?')[0] + ' [' + elems(t1).filter(e => /^(button|radio|link|checkbox)$/.test(e.role) && e.t).slice(0, 15).map(e => e.t.slice(0, 20)).join('/') + '] ' + mask(body(t1)).slice(0, 150) }
 await open('https://www.fashionplus.co.kr/mypage/order/detail/' + no)
 try { await page.waitFor(/결제수단 정보|로그인/, 10000) } catch (e) {}
 await sleep(800)
@@ -59,36 +59,36 @@ Object.assign(R, { login: c.login, found: c.found, items: c.items, state: c.stat
 if (mode !== 'cancel') return done(R)
 if (!VERIFIED) return done({ ...R, note: '조건 미충족 — 미검증 사이트: ' + summary(c) })
 if (!(c.login && c.found && c.items === 1 && c.state === 'cancellable' && c.buttons === 1)) return done({ ...R, note: '조건 미충족 — 누르지 않음: ' + noteOf(c) })
-// 클릭 전: 확인 후보 글자를 가진 요소의 id(원래 id)와 본문을 기억한다 — 그 뒤 이 집합에 없는 id 만 확인 버튼으로 본다.
-// 주소가 바뀌어도 예외 없음(SPA 는 같은 문서라 id 가 그대로다). 새 문서가 id 를 다시 매겨 겹치면 후보 0 → 안 누르고 되읽기(안전 쪽)
-const pre = new Set((await labeled([...CONFIRM, ...RULES.buttons, '확인'])).map(e => e.id))
-const body0 = body(t)
-// 1) 취소 버튼 1개 클릭(여기까지가 전체 가드)
+const pick = async (l, roles) => { const es = (await labeled([l])).filter(e => e.t === l); for (const r of roles) { const f = es.find(e => e.role === r); if (f) return f } return es[0] }
+const at = async re => { for (let i = 0; i < 20; i++) { if (re.test(await page.url())) return true; await sleep(500) } return false }
 await page.click(firstBtns[0].id)
 R.clicked = true
-try { await page.waitFor(/취소|사유/, 8000) } catch (e) {}
-await sleep(1200)
-t = await tree()
-const isNew = e => !pre.has(e.id)
-const newExact = async labels => exact(await labeled(labels), labels).filter(isNew)
 const steps = ['클릭']
-if (dedUp(body0, body(t))) steps.push('공제 금액 표시 — 사람 확인')
+if (!(await at(/select-order-item/))) steps.push('상품 선택 화면 못 감 · 화면 ' + await peek())
 else {
-  // 2) 사유: '단순 변심' 계열 — select 는 글자로, 새 라디오/버튼이면 1클릭
-  const variants = [reason, reason.replace(/\s/g, ''), '단순변심', '단순 변심', '구매 의사 취소', '고객 변심']
-  const found = await labeled(variants)
-  const sel = found.find(e => e.role === 'select')
-  if (sel) { for (const v of variants) { try { await page.select(sel.id, v); steps.push('사유 ' + v); break } catch (e) {} } }
-  else { for (const opt of found) if (/^(radio|option|clickable|button|label)$/.test(opt.role) && variants.includes(opt.t) && isNew(opt)) { await page.click(opt.id); steps.push('사유 ' + opt.t); break } }
-  await sleep(600); t = await tree()
-  if (dedUp(body0, body(t))) steps.push('공제 금액 표시 — 사람 확인')
+  await sleep(1000)
+  const all = await pick('전체취소', ['checkbox', 'label', 'clickable'])
+  const nx = exact(await labeled(['다음']), ['다음'])
+  if (!body(await tree()).includes('결제완료 1개') || !all || nx.length !== 1) steps.push('상품 1개·전체취소·다음 확인 안 됨 · 화면 ' + await peek())
   else {
-    // 3) 최종 확인: 클릭 뒤 새로 생긴 정확한 글자 후보가 1개일 때만. 0개면 되읽기만(네이티브 confirm 이 이미 처리했을 수 있다), 2개 이상이면 중단
-    const fin = await newExact(CONFIRM)
-    if (fin.length === 1) {
-      await page.click(fin[0].id); steps.push('확인 ' + fin[0].t); await sleep(1500); t = await tree()
-      if (/하시겠습니까|할까요|하시겠어요/.test(body(t))) { const ok = await newExact(['확인']); if (ok.length === 1) { await page.click(ok[0].id); steps.push('확인창'); await sleep(1500) } }
-    } else steps.push('확인 버튼 후보 ' + fin.length + '개 — 안 누름')
+    await page.click(all.id); steps.push('전체취소'); await sleep(500)
+    await page.click(nx[0].id)
+    if (!(await at(/write-info/))) steps.push('사유 화면 못 감 · 화면 ' + await peek())
+    else {
+      await sleep(1000)
+      const b2 = body(await tree())
+      const r1 = await pick('단순변심', ['radio', 'label', 'clickable'])
+      const fin = exact(await labeled(CONFIRM), CONFIRM)
+      if (!/차감금액 - 0 /.test(b2 + ' ')) steps.push('차감금액 있음 — 사람 확인')
+      else if (!r1 || fin.length !== 1) steps.push('사유·취소 신청 확인 안 됨 · 화면 ' + await peek())
+      else {
+        await page.click(r1.id); steps.push('사유 단순변심'); await sleep(500)
+        await page.click(fin[0].id); steps.push('확인 취소 신청'); await sleep(1200)
+        const ok = exact(await labeled(['취소할게요']), ['취소할게요'])
+        if (ok.length === 1) { await page.click(ok[0].id); steps.push('확인창 취소할게요'); await at(/cancel\/complete/) }
+        else steps.push('확인창 버튼 ' + ok.length + '개 — 안 누름 · 화면 ' + await peek())
+      }
+    }
   }
 }
 // 4) 상세를 다시 읽어 after_state
@@ -96,7 +96,8 @@ for (const id of opened.splice(0)) { try { await tabs.close(id) } catch (e) {} }
 await open('https://www.fashionplus.co.kr/mypage/order/detail/' + no)
 try { await page.waitFor(/결제수단 정보|로그인/, 8000) } catch (e) {}
 await sleep(800)
-const c2 = classify(await tree(), await page.url())
+let c2 = classify(await tree(), await page.url())
+for (let i = 0; i < 5 && c2.state === c.state; i++) { await sleep(1500); c2 = classify(await tree(), await page.url()) }
 R.after_state = c2.state
 R.note = steps.join(' > ') + ' | 후: ' + noteOf(c2)
 return done(R)
