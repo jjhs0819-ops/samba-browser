@@ -8,7 +8,7 @@ const RULES = {"segment": ["주문 상품 \\d+개", "판매 가격은"], "items"
 const CONFIRM = ["취소 접수 하기"]
 const VERIFIED = true
 const nz = s => String(s || '').replace(/\s+/g, ' ').trim()
-const no = nz(args.source_order_no || args.orderNo).replace(/[^0-9A-Za-z-]/g, '') // ORD20261207-… 의 '-' 는 남긴다
+const no = nz(args.source_order_no || args.orderNo).replace(/[^0-9A-Za-z-]/g, '') // 주문번호의 '-' 는 남긴다
 const mode = args.mode === 'cancel' ? 'cancel' : 'check'
 const reason = nz(args.reason_text || '단순 변심')
 const R = { source_order_no: no || null, login: true, found: false, items: 0, state: 'unknown', buttons: 0, clicked: false, after_state: '', note: null }
