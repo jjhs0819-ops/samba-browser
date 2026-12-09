@@ -363,7 +363,8 @@ def touch(lh: Tool, n: int) -> str:
     ok = bool(m) and bool(lh('click', id=int(m.group(1)), label=menu).get('ok'))
     time.sleep(6)
     left = session_left(lh)
-    if left is not None and left < 2 * 3600 + 58 * 60:
+    # 세션타임은 화면 글자 인식으로만 읽힌다 — 파트너스 탭이 화면에 안 보이면 못 읽으니, 그때는 늘 '조회'를 누른다
+    if left is None or left < 2 * 3600 + 58 * 60:
         ids = [int(x) for x in re.findall(r'\[(\d+)\] clickable "조회"', _res(lh('find_elements', query='조회')))]
         if ids:
             lh('click', id=max(ids), label='조회')
