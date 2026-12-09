@@ -1,0 +1,427 @@
+"""롯데홈 파트너스 자동 로그인·로그인 유지 — 브릿지 도구로 삼바브라우저 파트너스 탭을 다룬다.
+
+로그인 순서(2026-12-09 실측, 화면은 Nexacro):
+  아이디(아이디저장으로 이미 들어 있음) · 비밀번호(키마스터 `fill_secret`) · 이메일(진짜 키 입력 `type human`)
+  → [로그인] → "입력한 이메일(...)로 인증번호 6자리가 발송되었습니다" 안내 [확인]
+  → 지메일(같은 앱, 레인 lh-mail, 프로필 default)의 '인증번호 안내' 대화 맨 끝 메일에서 6자리를 읽는다
+  → 인증번호 칸에 진짜 키 입력 → [로그인] → 화면 오른쪽 위 '비밀번호 변경 (만료…' 가 보이면 로그인됨.
+  인증 뒤에는 같은 날 재접속 때 별도 인증이 없다고 롯데가 안내한다(1일 기준).
+
+주의
+- Nexacro 칸은 값만 넣으면 컴포넌트가 비어 있다 — 이메일·인증번호는 반드시 human=True, 비밀번호는 칸을 진짜로
+  누른 뒤(fill 전 clickNative) 채운다. 버튼도 clickNative 로 누른다(그냥 click 은 '재발송'이 안 눌렸다).
+- 인증번호·비밀번호는 기록·출력에 남기지 않는다(글자 수만).
+- 요청 시각(분 단위) 이전에 온 메일 번호는 쓰지 않는다 — 지난 인증 메일이 같은 대화에 쌓여 있다.
+- 하루 로그인 시도 상한을 넘기면 멈추고 경보만 한다(잦은 로그인으로 롯데가 막지 않게).
+
+실행: python -m samba_agent.ops.lottehome_partners login | keep
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import re
+import sys
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+PARTNERS_URL = 'https://partners.lotteimall.com/nxuigen/indexPartners.jsp'
+PARTNERS_LANE = 'lottehome-partners'
+PARTNERS_PROFILE = 'lottehome-partners'
+MAIL_LANE = 'lh-mail'
+MAIL_PROFILE = 'default'
+MAIL_SEARCH_URL = 'https://mail.google.com/mail/u/0/?r={n}#search/from%3Amaster%40lotteimall.com'
+ACCOUNT_LABEL = '롯데홈쇼핑'
+KST = dt.timezone(dt.timedelta(hours=9))
+
+LOGGED_IN_MARK = '비밀번호 변경 (만료'
+LOGIN_SCREEN_MARK = '휴대폰번호 또는 이메일주소'
+CODE_SENT_MARK = '인증번호 6자리가 발송'
+DAILY_LOGIN_LIMIT = 5
+CODE_WAIT_S = 100
+# 유지 로봇: 20분마다 보기 전용 메뉴를 돌아가며 연다(12-07 실측 — 안 열린 화면 열기 또는 '조회'가 세션 3시간을 다시 채운다)
+KEEP_MENUS = ('주문배송조회', '실시간주문현황조회', '주문접수상세조회', 'SCM주문상세내역조회')
+KEEP_INTERVAL_S = 20 * 60
+KEEP_START = dt.time(8, 0)
+KEEP_END = dt.time(17, 0)
+
+# 메일 한 통: '오전 10:41 … [롯데홈쇼핑] 요청하신 Partners 로그인 2차 인증번호는 123456 입니다'
+# 지난 날 메일은 앞에 '12월 7일 (월)' 이 붙는다 — 날짜가 붙은 메일은 쓰지 않는다
+_MAIL_CODE = re.compile(
+    r'(\d{1,2}월\s*\d{1,2}일\s*\(.\)\s*)?(오전|오후)\s*(\d{1,2}):(\d{2})[^\[]{0,400}?\[롯데홈쇼핑\]\s*요청하신 Partners 로그인 2차 인증번호는\s*(\d{6})\s*입니다'
+)
+_TEXTBOX = re.compile(r'\[(\d+)\] textbox( value="([^"]*)"| \(SECRET\))?')
+_TAB_ID = re.compile(r'tab ([0-9a-fA-F-]{8,})')
+
+Tool = Callable[..., dict[str, Any]]
+
+
+# ---------- 순수 판정(시험 대상) ----------
+
+
+def mail_codes(text: str) -> list[tuple[dt.time, str]]:
+    """지메일 대화 화면 글에서 (받은 시각, 번호) 를 나온 순서대로. 오늘 메일만 '오전/오후 H:MM' 꼴로 나온다."""
+    out: list[tuple[dt.time, str]] = []
+    for dated, ampm, h, m, code in _MAIL_CODE.findall(text):
+        if dated:
+            continue
+        hour = int(h) % 12 + (12 if ampm == '오후' else 0)
+        out.append((dt.time(hour, int(m)), code))
+    return out
+
+
+def fresh_code(text: str, since: dt.time) -> str | None:
+    """요청 시각(분 단위로 내림) 이후에 온 가장 마지막 번호. 없으면 None."""
+    floor = since.replace(second=0, microsecond=0)
+    fresh = [c for t, c in mail_codes(text) if t >= floor]
+    return fresh[-1] if fresh else None
+
+
+def textboxes(page: str) -> list[tuple[int, str | None]]:
+    """get_page 결과의 입력칸 (번호, 값). 비밀칸·값 없음은 None."""
+    out: list[tuple[int, str | None]] = []
+    for i, tail, val in _TEXTBOX.findall(page):
+        out.append((int(i), val if tail.startswith(' value') else None))
+    return out
+
+
+def clickable_id(page: str, label: str) -> int | None:
+    """정확히 그 글자인 clickable 중 가장 뒤 번호(대화상자 버튼은 뒤에 붙는다)."""
+    ids = [int(x) for x in re.findall(r'\[(\d+)\] clickable "%s"' % re.escape(label), page)]
+    return max(ids) if ids else None
+
+
+def login_fields(page: str) -> tuple[int, int, int] | None:
+    """로그인 화면의 (비밀번호칸, 이메일칸, 로그인버튼). 못 찾으면 None.
+
+    입력칸 순서: 아이디 · 비밀번호(값 '비밀번호' 또는 SECRET) · 이메일(값 안내문 또는 이메일).
+    """
+    boxes = textboxes(page)
+    pw = next((i for i, v in boxes if v is None or v == '비밀번호'), None)
+    email = next((i for i, v in boxes if v is not None and (v == LOGIN_SCREEN_MARK or '@' in v)), None)
+    btn = clickable_id(page, '로그인')
+    if pw is None or email is None or btn is None:
+        return None
+    return pw, email, btn
+
+
+def code_box(page: str, email_id: int) -> int | None:
+    """인증번호 칸 — 이메일칸 뒤에 새로 생긴 빈 칸. 안내 대화상자 글 칸(값이 문장)은 뺀다."""
+    for i, v in textboxes(page):
+        if i > email_id and v == '':
+            return i
+    return None
+
+
+# ---------- 브릿지 ----------
+
+
+def bridge(lane: str) -> Tool:
+    from samba_agent.settings import Settings
+
+    s = Settings()
+    headers = {'X-Samba-Token': s.bridge_token.get_secret_value(), 'X-Samba-Lane': lane}
+    client = httpx.Client(timeout=100)
+
+    def call(name: str, **args: Any) -> dict[str, Any]:
+        r = client.post(f'{s.bridge_url}/tool/{name}', headers=headers, json={'args': args})
+        try:
+            return dict(r.json())
+        except ValueError:
+            return {'ok': False, 'result': f'HTTP {r.status_code}'}
+
+    return call
+
+
+def _res(r: dict[str, Any]) -> str:
+    return str(r.get('result', ''))
+
+
+def ensure_tab(tool: Tool, url_part: str, url: str, profile: str) -> None:
+    """레인에 그 주소 탭이 있으면 그 탭으로, 없으면 새로 연다."""
+    try:
+        tabs = json.loads(_res(tool('list_tabs')) or '[]')
+    except ValueError:
+        tabs = []
+    for t in tabs:
+        if url_part in str(t.get('url', '')):
+            if not t.get('active'):
+                tool('switch_tab', id=t['id'])
+            return
+    tool('new_tab', url=url, profile=profile)
+    time.sleep(8)
+
+
+def native_click(tool: Tool, element_id: int) -> str:
+    return _res(tool('run_js', code=f'return await page.clickNative({int(element_id)})'))
+
+
+def read_mail_code(mail: Tool, since: dt.time, n: int) -> str | None:
+    """'인증번호 안내' 대화를 새로 열어 요청 시각 이후 번호를 찾는다."""
+    mail('navigate', url=MAIL_SEARCH_URL.format(n=n))
+    time.sleep(5)
+    opened = _res(
+        mail(
+            'run_js',
+            code=(
+                'const id = await page.idOf("인증번호 안내", 0); if (id < 0) return "no thread";'
+                ' await page.click(id); await sleep(4000);'
+                ' const g = await page.get({}); const i = g.tree.indexOf("PAGE TEXT");'
+                ' return i < 0 ? "" : g.tree.slice(i, i + 20000)'
+            ),
+        )
+    )
+    return fresh_code(opened, since)
+
+
+# ---------- 기록·경보 ----------
+
+
+def _log_path() -> Path:
+    base = Path(os.environ.get('LH_PARTNERS_LOG_DIR', Path(__file__).resolve().parents[3] / 'logs'))
+    base.mkdir(parents=True, exist_ok=True)
+    return base
+
+
+def log(msg: str) -> None:
+    line = f'{dt.datetime.now(KST):%m-%d %H:%M:%S} {msg}'
+    print(line)
+    with open(_log_path() / 'lh-partners-keepalive.log', 'a', encoding='utf-8') as f:
+        f.write(line + '\n')
+
+
+def _attempts_today(bump: bool) -> int:
+    p = _log_path() / 'lh-login-state.json'
+    today = dt.datetime.now(KST).strftime('%Y-%m-%d')
+    try:
+        st = json.loads(p.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        st = {}
+    n = int(st.get('attempts', 0)) if st.get('date') == today else 0
+    if bump:
+        n += 1
+        p.write_text(json.dumps({'date': today, 'attempts': n}), encoding='utf-8')
+    return n
+
+
+def _slack_env() -> tuple[str, str] | None:
+    """운영 .env.vm 에서 롯데홈 슬랙 토큰·채널을 읽는다(값은 출력하지 않는다)."""
+    path = Path(os.environ.get('LH_SLACK_ENV', r'C:\samba-local\config\.env.vm'))
+    try:
+        lines = path.read_text(encoding='utf-8').splitlines()
+    except OSError:
+        return None
+    env = {}
+    for ln in lines:
+        if '=' in ln and not ln.lstrip().startswith('#'):
+            k, v = ln.split('=', 1)
+            env[k.strip()] = v.strip().strip('"').strip("'")
+    token = env.get('SLACK_LOTTEHOME_BOT_TOKEN')
+    channel = env.get('SLACK_LOTTEHOME_CHANNEL')
+    return (token, channel) if token and channel else None
+
+
+def alert(text: str) -> None:
+    """#삼바-롯데홈주문 에 빨간 줄. 실패해도 멈추지 않는다."""
+    cfg = _slack_env()
+    if not cfg:
+        log('슬랙 설정 없음 — 경보 못 보냄')
+        return
+    token, channel = cfg
+    try:
+        r = httpx.post(
+            'https://slack.com/api/chat.postMessage',
+            headers={'Authorization': f'Bearer {token}'},
+            json={'channel': channel, 'text': f':red_circle: 롯데홈 파트너스 {text}'},
+            timeout=15,
+        )
+        if not r.json().get('ok'):
+            log(f'슬랙 경보 실패: {r.json().get("error")}')
+    except (httpx.HTTPError, ValueError) as e:
+        log(f'슬랙 경보 실패: {type(e).__name__}')
+
+
+# ---------- 로그인 ----------
+
+
+def is_logged_in(lh: Tool) -> bool:
+    return LOGGED_IN_MARK in _res(lh('get_page'))
+
+
+def login(lh: Tool, mail: Tool, email: str) -> str:
+    """'already' | 'ok' | 'limit' | 'fail: 사유'. 비밀번호·인증번호는 어디에도 남기지 않는다."""
+    ensure_tab(lh, 'partners.lotteimall.com', PARTNERS_URL, PARTNERS_PROFILE)
+    page = _res(lh('get_page'))
+    if LOGGED_IN_MARK in page:
+        return 'already'
+    if _attempts_today(bump=False) >= DAILY_LOGIN_LIMIT:
+        return 'limit'
+    _attempts_today(bump=True)
+    # 앞 시도의 인증 화면·대화상자가 남아 있으면 처음 화면부터 다시
+    lh('navigate', url=PARTNERS_URL)
+    time.sleep(8)
+    page = _res(lh('get_page'))
+    if LOGGED_IN_MARK in page:
+        return 'already'
+    fields = login_fields(page)
+    if not fields:
+        return 'fail: 로그인 칸을 못 찾음'
+    pw_id, email_id, btn_id = fields
+    native_click(lh, pw_id)
+    if _res(lh('fill_secret', elementId=pw_id, itemType='login', accountLabel=ACCOUNT_LABEL)) != 'ok':
+        return 'fail: 저장된 비밀번호를 못 넣음(키마스터 잠김·계정 없음)'
+    lh('type', id=email_id, text=email, human=True)
+    time.sleep(0.7)
+    since = dt.datetime.now(KST).time()
+    native_click(lh, btn_id)
+    time.sleep(5)
+    page = _res(lh('get_page'))
+    if CODE_SENT_MARK not in page:
+        # 비밀번호 틀림 등 — 다시 누르지 않는다(계정 잠김 방지)
+        msg = next((v for _, v in textboxes(page) if v and len(v) > 15 and '@' not in v), '')
+        return f'fail: 인증번호 발송 안내가 안 뜸 {msg[:80]}'
+    ok_id = clickable_id(page, '확인')
+    if ok_id is not None:
+        native_click(lh, ok_id)
+    ensure_tab(mail, 'mail.google.com', MAIL_SEARCH_URL.format(n=0), MAIL_PROFILE)
+    code = None
+    deadline = time.monotonic() + CODE_WAIT_S
+    n = 0
+    while code is None and time.monotonic() < deadline:
+        time.sleep(4)
+        n += 1
+        code = read_mail_code(mail, since, n)
+    if code is None:
+        return 'fail: 지메일에서 새 인증번호를 못 찾음(지메일 로그인 확인 필요)'
+    page = _res(lh('get_page'))
+    box = code_box(page, email_id)
+    if box is None:
+        return 'fail: 인증번호 칸을 못 찾음'
+    lh('type', id=box, text=code, human=True)
+    time.sleep(0.7)
+    btn = clickable_id(page, '로그인') or btn_id
+    native_click(lh, btn)
+    time.sleep(8)
+    if is_logged_in(lh):
+        return 'ok'
+    page = _res(lh('get_page'))
+    msg = next((v for _, v in textboxes(page) if v and len(v) > 15 and '@' not in v), '')
+    return f'fail: 인증 뒤에도 로그인 표시 없음 {msg[:80]}'
+
+
+# ---------- 유지 ----------
+
+
+def session_left(lh: Tool) -> int | None:
+    for _ in range(2):
+        o = re.search(r'세션타임\s*(\d{2}):(\d{2}):(\d{2})', _res(lh('ocr')))
+        if o:
+            h, m, s = map(int, o.groups())
+            return h * 3600 + m * 60 + s
+        sid = clickable_id(_res(lh('get_page')), '세팅')
+        if sid is not None:
+            lh('click', id=sid, label='세팅')
+        time.sleep(2)
+    return None
+
+
+def touch(lh: Tool, n: int) -> str:
+    """보기 전용 메뉴 하나를 열어 세션을 다시 채운다."""
+    menu = KEEP_MENUS[n % len(KEEP_MENUS)]
+    found = _res(lh('find_elements', query=menu))
+    m = re.search(r'\[(\d+)\] clickable "%s"' % re.escape(menu), found)
+    if not m:
+        mid = clickable_id(_res(lh('get_page')), '메뉴')
+        if mid is not None:
+            lh('click', id=mid, label='메뉴')
+            time.sleep(2)
+        m = re.search(r'\[(\d+)\] clickable "%s"' % re.escape(menu), _res(lh('find_elements', query=menu)))
+    ok = bool(m) and bool(lh('click', id=int(m.group(1)), label=menu).get('ok'))
+    time.sleep(6)
+    left = session_left(lh)
+    if left is not None and left < 2 * 3600 + 58 * 60:
+        ids = [int(x) for x in re.findall(r'\[(\d+)\] clickable "조회"', _res(lh('find_elements', query='조회')))]
+        if ids:
+            lh('click', id=max(ids), label='조회')
+        time.sleep(5)
+        left = session_left(lh)
+        menu += '+조회'
+    return f'{menu} 열기 {"ok" if ok else "실패"} · 세션 남음 {left // 60 if left else "못 읽음"}분'
+
+
+def run_login(email: str) -> str:
+    lh, mail = bridge(PARTNERS_LANE), bridge(MAIL_LANE)
+    try:
+        r = login(lh, mail, email)
+    except httpx.HTTPError as e:
+        r = f'fail: 삼바브라우저 연결 실패 {type(e).__name__}'
+    if r == 'ok':
+        log('자동 로그인 ok')
+    elif r == 'already':
+        pass
+    elif r == 'limit':
+        log(f'오늘 로그인 시도 {DAILY_LOGIN_LIMIT}번을 넘겨 멈춤')
+    else:
+        log(f'자동 로그인 {r}')
+        alert(f'자동 로그인 실패 — {r[6:]}. 연장·약정 확인 필요')
+    return r
+
+
+def run_keep(email: str) -> None:
+    """08:00~17:00 동안 20분마다: 로그인 안 돼 있으면 자동 로그인, 돼 있으면 메뉴 열어 세션 유지."""
+    log('유지 시작')
+    lh = bridge(PARTNERS_LANE)
+    n = 0
+    limit_alerted = False
+    while KEEP_START <= dt.datetime.now(KST).time() < KEEP_END:
+        try:
+            ensure_tab(lh, 'partners.lotteimall.com', PARTNERS_URL, PARTNERS_PROFILE)
+            if not is_logged_in(lh):
+                r = run_login(email)
+                if r == 'limit' and not limit_alerted:
+                    alert(f'오늘 자동 로그인 {DAILY_LOGIN_LIMIT}번 넘김 — 사장님 확인 필요')
+                    limit_alerted = True
+            else:
+                log(touch(lh, n))
+                n += 1
+        except Exception as e:  # noqa: BLE001 — 유지 로봇은 한 회차 실패로 멈추지 않는다
+            log(f'오류 {e!r}'[:200])
+        time.sleep(KEEP_INTERVAL_S)
+    log('유지 끝')
+
+
+def _env_value(key: str) -> str:
+    """환경변수, 없으면 samba-agent/.env 에서 읽는다(Settings 는 모르는 키를 os.environ 에 넣지 않는다)."""
+    if os.environ.get(key):
+        return os.environ[key].strip()
+    try:
+        for ln in (Path(__file__).resolve().parents[3] / '.env').read_text(encoding='utf-8').splitlines():
+            if ln.startswith(f'{key}='):
+                return ln.split('=', 1)[1].strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return ''
+
+
+def main(argv: list[str]) -> int:
+    email = _env_value('LH_PARTNERS_EMAIL')
+    if not email:
+        print('LH_PARTNERS_EMAIL 이 비어 있음(.env)')
+        return 2
+    cmd = argv[1] if len(argv) > 1 else 'login'
+    if cmd == 'keep':
+        run_keep(email)
+        return 0
+    r = run_login(email)
+    print(r)
+    return 0 if r in ('ok', 'already') else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))
