@@ -9,7 +9,7 @@
 
 주의
 - Nexacro 칸은 값만 넣으면 컴포넌트가 비어 있다 — 이메일·인증번호는 반드시 human=True, 비밀번호는 칸을 진짜로
-  누른 뒤(fill 전 clickNative) 채운다. 버튼도 clickNative 로 누른다(그냥 click 은 '재발송'이 안 눌렸다).
+  누른 뒤(fill 전 clickNative) 채운다. [로그인] 은 click, 안내창 [확인]·[인증번호 재발송] 은 clickNative 가 먹었다.
 - 인증번호·비밀번호는 기록·출력에 남기지 않는다(글자 수만).
 - 요청 시각(분 단위) 이전에 온 메일 번호는 쓰지 않는다 — 지난 인증 메일이 같은 대화에 쌓여 있다.
 - 하루 로그인 시도 상한을 넘기면 멈추고 경보만 한다(잦은 로그인으로 롯데가 막지 않게).
@@ -279,9 +279,16 @@ def login(lh: Tool, mail: Tool, email: str) -> str:
     lh('type', id=email_id, text=email, human=True)
     time.sleep(0.7)
     since = dt.datetime.now(KST).time()
-    native_click(lh, btn_id)
-    time.sleep(5)
-    page = _res(lh('get_page'))
+    # 로그인 버튼은 보통 click 이 먹었다(실측) — clickNative 는 눌리지 않았다
+    lh('click', id=btn_id, label='로그인')
+    page = ''
+    for _ in range(6):
+        time.sleep(2)
+        page = _res(lh('get_page'))
+        if CODE_SENT_MARK in page or LOGGED_IN_MARK in page:
+            break
+    if LOGGED_IN_MARK in page:
+        return 'ok'
     if CODE_SENT_MARK not in page:
         # 비밀번호 틀림 등 — 다시 누르지 않는다(계정 잠김 방지)
         msg = next((v for _, v in textboxes(page) if v and len(v) > 15 and '@' not in v), '')
@@ -306,10 +313,11 @@ def login(lh: Tool, mail: Tool, email: str) -> str:
     lh('type', id=box, text=code, human=True)
     time.sleep(0.7)
     btn = clickable_id(page, '로그인') or btn_id
-    native_click(lh, btn)
-    time.sleep(8)
-    if is_logged_in(lh):
-        return 'ok'
+    lh('click', id=btn, label='로그인')
+    for _ in range(6):
+        time.sleep(2)
+        if is_logged_in(lh):
+            return 'ok'
     page = _res(lh('get_page'))
     msg = next((v for _, v in textboxes(page) if v and len(v) > 15 and '@' not in v), '')
     return f'fail: 인증 뒤에도 로그인 표시 없음 {msg[:80]}'
