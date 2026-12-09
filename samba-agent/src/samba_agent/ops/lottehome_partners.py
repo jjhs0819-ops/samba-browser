@@ -193,18 +193,59 @@ def log(msg: str) -> None:
         f.write(line + '\n')
 
 
-def _attempts_today(bump: bool) -> int:
-    p = _log_path() / 'lh-login-state.json'
-    today = dt.datetime.now(KST).strftime('%Y-%m-%d')
+def _state_path() -> Path:
+    return _log_path() / 'lh-login-state.json'
+
+
+def _load_state() -> dict[str, Any]:
     try:
-        st = json.loads(p.read_text(encoding='utf-8'))
+        st = json.loads(_state_path().read_text(encoding='utf-8'))
     except (OSError, ValueError):
-        st = {}
+        return {}
+    return st if isinstance(st, dict) else {}
+
+
+def _save_state(st: dict[str, Any]) -> None:
+    _state_path().write_text(json.dumps(st, ensure_ascii=False), encoding='utf-8')
+
+
+def _attempts_today(bump: bool) -> int:
+    st = _load_state()
+    today = dt.datetime.now(KST).strftime('%Y-%m-%d')
     n = int(st.get('attempts', 0)) if st.get('date') == today else 0
     if bump:
         n += 1
-        p.write_text(json.dumps({'date': today, 'attempts': n}), encoding='utf-8')
+        st.update(date=today, attempts=n)
+        _save_state(st)
     return n
+
+
+def next_try_text(now: dt.datetime, attempts: int) -> str:
+    """실패 알림 끝에 붙일 '다음 시도' 안내. 유지 로봇이 20분 뒤 다시 하는지, 오늘은 끝인지."""
+    nxt = now + dt.timedelta(seconds=KEEP_INTERVAL_S)
+    if attempts >= DAILY_LOGIN_LIMIT:
+        return f'오늘 시도 {DAILY_LOGIN_LIMIT}번 다 씀 — 내일 {KEEP_START:%H:%M} 다시'
+    if KEEP_START <= nxt.time() < KEEP_END:
+        return f'다음 시도 {nxt:%H:%M}(20분 뒤)'
+    return f'오늘 유지 시간 끝 — 내일 {KEEP_START:%H:%M} 다시'
+
+
+def fail_notice(st: dict[str, Any], reason: str, attempts: int, now: dt.datetime) -> str | None:
+    """실패 한 번을 상태에 쌓고, 보낼 알림 글(같은 이유가 연달아 나면 None)을 준다. st 를 고친다."""
+    key = reason.split(' — ')[0].strip()  # 뒤에 붙는 화면 글은 빼고 이유만 비교
+    first = st.get('last_reason') != key
+    st['fails'] = int(st.get('fails', 0)) + 1
+    st['last_reason'] = key
+    if not first:
+        return None
+    return f'자동 로그인 실패 — {reason} (오늘 {attempts}번째 시도 · {next_try_text(now, attempts)}). 연장·약정 확인 필요'
+
+
+def recover_notice(st: dict[str, Any]) -> str | None:
+    """로그인 성공 때: 앞서 실패가 있었으면 '복구됨' 글을 주고 실패 기록을 지운다. st 를 고친다."""
+    fails = int(st.pop('fails', 0))
+    st.pop('last_reason', None)
+    return f'자동 로그인 복구됨(실패 {fails}번 뒤 성공)' if fails else None
 
 
 def _slack_env() -> tuple[str, str] | None:
@@ -224,8 +265,8 @@ def _slack_env() -> tuple[str, str] | None:
     return (token, channel) if token and channel else None
 
 
-def alert(text: str) -> None:
-    """#삼바-롯데홈주문 에 빨간 줄. 실패해도 멈추지 않는다."""
+def alert(text: str, emoji: str = 'red_circle') -> None:
+    """#삼바-롯데홈주문 에 빨간 줄(복구는 초록 줄). 실패해도 멈추지 않는다."""
     cfg = _slack_env()
     if not cfg:
         log('슬랙 설정 없음 — 경보 못 보냄')
@@ -235,7 +276,7 @@ def alert(text: str) -> None:
         r = httpx.post(
             'https://slack.com/api/chat.postMessage',
             headers={'Authorization': f'Bearer {token}'},
-            json={'channel': channel, 'text': f':red_circle: 롯데홈 파트너스 {text}'},
+            json={'channel': channel, 'text': f':{emoji}: 롯데홈 파트너스 {text}'},
             timeout=15,
         )
         if not r.json().get('ok'):
@@ -302,7 +343,7 @@ def login(lh: Tool, mail: Tool, email: str) -> str:
     if CODE_SENT_MARK not in page:
         # 비밀번호 틀림 등 — 다시 누르지 않는다(계정 잠김 방지)
         msg = next((v for _, v in textboxes(page) if v and len(v) > 15 and '@' not in v), '')
-        return f'fail: 인증번호 발송 안내가 안 뜸 {msg[:80]}'
+        return f'fail: 인증번호 발송 안내가 안 뜸 — {msg[:80]}'
     ok_id = clickable_id(page, '확인')
     if ok_id is not None:
         lh('click', id=ok_id, label='확인')
@@ -330,7 +371,7 @@ def login(lh: Tool, mail: Tool, email: str) -> str:
             return 'ok'
     page = _res(lh('get_page'))
     msg = next((v for _, v in textboxes(page) if v and len(v) > 15 and '@' not in v), '')
-    return f'fail: 인증 뒤에도 로그인 표시 없음 {msg[:80]}'
+    return f'fail: 인증 뒤에도 로그인 표시 없음 — {msg[:80]}'
 
 
 # ---------- 유지 ----------
@@ -382,6 +423,11 @@ def run_login(email: str) -> str:
         r = f'fail: 삼바브라우저 연결 실패 {type(e).__name__}'
     if r == 'ok':
         log('자동 로그인 ok')
+        st = _load_state()
+        msg = recover_notice(st)
+        _save_state(st)
+        if msg:
+            alert(msg, emoji='large_green_circle')
         close_notice(lh)
     elif r == 'already':
         pass
@@ -389,7 +435,13 @@ def run_login(email: str) -> str:
         log(f'오늘 로그인 시도 {DAILY_LOGIN_LIMIT}번을 넘겨 멈춤')
     else:
         log(f'자동 로그인 {r}')
-        alert(f'자동 로그인 실패 — {r[6:]}. 연장·약정 확인 필요')
+        st = _load_state()
+        msg = fail_notice(st, r[6:].strip(' —'), _attempts_today(bump=False), dt.datetime.now(KST))
+        _save_state(st)
+        if msg:
+            alert(msg)
+        else:
+            log('같은 이유 실패가 이어져 슬랙 알림은 생략')
     return r
 
 

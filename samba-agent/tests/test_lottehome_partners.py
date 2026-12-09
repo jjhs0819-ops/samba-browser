@@ -3,11 +3,15 @@
 import datetime as dt
 
 from samba_agent.ops.lottehome_partners import (
+    KST,
     clickable_id,
     code_box,
+    fail_notice,
     fresh_code,
     login_fields,
     mail_codes,
+    next_try_text,
+    recover_notice,
 )
 
 # 지메일 '인증번호 안내' 대화 화면 글(실측 모양, 번호 바꿈)
@@ -87,3 +91,30 @@ def test_clickable_id_takes_last():
     page = '[16] clickable "확인"\n[21] clickable "확인"\n'
     assert clickable_id(page, '확인') == 21
     assert clickable_id(page, '취소') is None
+
+
+# ---------- 실패·복구 알림(12-09 시험 중 빨간 줄만 남아 '계속 고장'처럼 보였던 일) ----------
+
+
+def _at(h: int, m: int) -> dt.datetime:
+    return dt.datetime(2026, 12, 9, h, m, tzinfo=KST)
+
+
+def test_next_try_text() -> None:
+    assert next_try_text(_at(10, 47), 1) == '다음 시도 11:07(20분 뒤)'
+    assert next_try_text(_at(16, 50), 2) == '오늘 유지 시간 끝 — 내일 08:00 다시'
+    assert next_try_text(_at(10, 0), 5) == '오늘 시도 5번 다 씀 — 내일 08:00 다시'
+
+
+def test_fail_then_recover() -> None:
+    st: dict[str, object] = {'date': '2026-12-09', 'attempts': 1}
+    msg = fail_notice(st, '인증번호 발송 안내가 안 뜸', 1, _at(10, 47))
+    assert msg is not None and '오늘 1번째 시도' in msg and '다음 시도 11:07' in msg
+    # 같은 이유가 또 나면 알림 생략
+    assert fail_notice(st, '인증번호 발송 안내가 안 뜸 — 화면글', 2, _at(11, 7)) is None
+    # 다른 이유면 다시 알림
+    assert fail_notice(st, '저장된 비밀번호를 못 넣음(키마스터 잠김·계정 없음)', 3, _at(11, 27)) is not None
+    assert recover_notice(st) == '자동 로그인 복구됨(실패 3번 뒤 성공)'
+    assert st == {'date': '2026-12-09', 'attempts': 1}
+    # 실패 없이 성공하면 복구 알림 없음
+    assert recover_notice(st) is None
