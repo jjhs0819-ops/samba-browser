@@ -9,7 +9,8 @@
 
 주의
 - Nexacro 칸은 값만 넣으면 컴포넌트가 비어 있다 — 이메일·인증번호는 반드시 human=True, 비밀번호는 칸을 진짜로
-  누른 뒤(fill 전 clickNative) 채운다. [로그인] 은 click, 안내창 [확인]·[인증번호 재발송] 은 clickNative 가 먹었다.
+  누른 뒤(click — 안 바뀌면 앱이 진짜 마우스로 다시 누른다) 채운다. run_js clickNative 는 '보낼 수 없음'으로
+  거절될 때가 있어 쓰지 않는다.
 - 인증번호·비밀번호는 기록·출력에 남기지 않는다(글자 수만).
 - 요청 시각(분 단위) 이전에 온 메일 번호는 쓰지 않는다 — 지난 인증 메일이 같은 대화에 쌓여 있다.
 - 하루 로그인 시도 상한을 넘기면 멈추고 경보만 한다(잦은 로그인으로 롯데가 막지 않게).
@@ -158,10 +159,6 @@ def ensure_tab(tool: Tool, url_part: str, url: str, profile: str) -> None:
     time.sleep(8)
 
 
-def native_click(tool: Tool, element_id: int) -> str:
-    return _res(tool('run_js', code=f'return await page.clickNative({int(element_id)})'))
-
-
 def read_mail_code(mail: Tool, since: dt.time, n: int) -> str | None:
     """'인증번호 안내' 대화를 새로 열어 요청 시각 이후 번호를 찾는다."""
     mail('navigate', url=MAIL_SEARCH_URL.format(n=n))
@@ -273,7 +270,9 @@ def login(lh: Tool, mail: Tool, email: str) -> str:
     if not fields:
         return 'fail: 로그인 칸을 못 찾음'
     pw_id, email_id, btn_id = fields
-    native_click(lh, pw_id)
+    # 비밀번호 칸은 눌러야 비밀칸(type=password)으로 바뀐다 — click 은 안 바뀌면 진짜 마우스로 다시 누른다
+    lh('click', id=pw_id, label='비밀번호칸')
+    time.sleep(0.5)
     if _res(lh('fill_secret', elementId=pw_id, itemType='login', accountLabel=ACCOUNT_LABEL)) != 'ok':
         return 'fail: 저장된 비밀번호를 못 넣음(키마스터 잠김·계정 없음)'
     lh('type', id=email_id, text=email, human=True)
@@ -295,7 +294,7 @@ def login(lh: Tool, mail: Tool, email: str) -> str:
         return f'fail: 인증번호 발송 안내가 안 뜸 {msg[:80]}'
     ok_id = clickable_id(page, '확인')
     if ok_id is not None:
-        native_click(lh, ok_id)
+        lh('click', id=ok_id, label='확인')
     ensure_tab(mail, 'mail.google.com', MAIL_SEARCH_URL.format(n=0), MAIL_PROFILE)
     code = None
     deadline = time.monotonic() + CODE_WAIT_S
