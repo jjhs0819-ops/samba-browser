@@ -1448,6 +1448,18 @@ ${handoffToolResult(result)}`
       return r
     })
 
+  const doTypeHuman = async (id: number, value: string): Promise<string> =>
+    withPopupNotice(async () => {
+      if (ctx.mode === 'read_only') return READ_ONLY_REFUSAL
+      const tab = activeOr(ctx)
+      if (!tab) return 'no active tab'
+      const keypad = await keypadRefusal(tab, PAYMENT_KEYPAD_REFUSAL)
+      if (keypad) return keypad
+      // 비밀 입력칸(비밀번호)은 fill_secret 만 채운다
+      if (await pageBridge.isSecretField(tab, id)) return 'refused: SECRET field. Use fill_secret.'
+      return pageBridge.typeLoginNow(tab, id, value)
+    })
+
   const doSelect = async (id: number, value: string): Promise<string> =>
     withPopupNotice(async () => {
       if (ctx.mode === 'read_only') return READ_ONLY_REFUSAL
@@ -1610,10 +1622,21 @@ ${handoffToolResult(result)}`
 
   const typeTool = tool(
     'type',
-    'Type text into input [n]. submit=true presses Enter.',
-    { id: z.number().int(), text: z.string(), submit: z.boolean().default(false) },
-    ({ id, text: t, submit }) =>
-      guard(`입력: "${t.slice(0, 30)}" (#${id})`, () => doType(id, t, submit), 'type')
+    'Type text into input [n]. submit=true presses Enter. ' +
+      'human=true types with real key presses (for Nexacro screens whose inputs ignore pasted values); ' +
+      'the text is then hidden from the log.',
+    {
+      id: z.number().int(),
+      text: z.string(),
+      submit: z.boolean().default(false),
+      human: z.boolean().default(false)
+    },
+    ({ id, text: t, submit, human }) =>
+      human
+        ? // 진짜 키 입력 — 롯데홈 파트너스(Nexacro) 이메일·인증번호 칸은 값만 넣으면 컴포넌트가 비어 있다(실기 2026-12-09).
+          // 인증번호가 들어가므로 기록에는 글자 수만 남긴다
+          guard(`입력(키): ${t.length}자 (#${id})`, () => doTypeHuman(id, t), 'type')
+        : guard(`입력: "${t.slice(0, 30)}" (#${id})`, () => doType(id, t, submit), 'type')
   )
 
   const select = tool(
