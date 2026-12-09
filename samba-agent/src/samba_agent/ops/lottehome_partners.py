@@ -251,6 +251,17 @@ def is_logged_in(lh: Tool) -> bool:
     return LOGGED_IN_MARK in _res(lh('get_page'))
 
 
+def close_notice(lh: Tool) -> None:
+    """로그인 직후 뜨는 '공지팝업'(차세대 매뉴얼 등)을 [닫기] 로 닫는다 — 메뉴 클릭을 가린다(실측 12-09)."""
+    page = _res(lh('get_page'))
+    if '공지팝업' not in page:
+        return
+    cid = clickable_id(_res(lh('find_elements', query='닫기')), '닫기')
+    if cid is not None:
+        lh('click', id=cid, label='공지 닫기')
+        time.sleep(1)
+
+
 def login(lh: Tool, mail: Tool, email: str) -> str:
     """'already' | 'ok' | 'limit' | 'fail: 사유'. 비밀번호·인증번호는 어디에도 남기지 않는다."""
     ensure_tab(lh, 'partners.lotteimall.com', PARTNERS_URL, PARTNERS_PROFILE)
@@ -370,6 +381,7 @@ def run_login(email: str) -> str:
         r = f'fail: 삼바브라우저 연결 실패 {type(e).__name__}'
     if r == 'ok':
         log('자동 로그인 ok')
+        close_notice(lh)
     elif r == 'already':
         pass
     elif r == 'limit':
@@ -395,6 +407,7 @@ def run_keep(email: str) -> None:
                     alert(f'오늘 자동 로그인 {DAILY_LOGIN_LIMIT}번 넘김 — 사장님 확인 필요')
                     limit_alerted = True
             else:
+                close_notice(lh)
                 log(touch(lh, n))
                 n += 1
         except Exception as e:  # noqa: BLE001 — 유지 로봇은 한 회차 실패로 멈추지 않는다
@@ -416,6 +429,13 @@ def _env_value(key: str) -> str:
     return ''
 
 
+def run_touch() -> None:
+    """유지 한 번(시험용)."""
+    lh = bridge(PARTNERS_LANE)
+    close_notice(lh)
+    log(touch(lh, 0))
+
+
 def main(argv: list[str]) -> int:
     email = _env_value('LH_PARTNERS_EMAIL')
     if not email:
@@ -424,6 +444,9 @@ def main(argv: list[str]) -> int:
     cmd = argv[1] if len(argv) > 1 else 'login'
     if cmd == 'keep':
         run_keep(email)
+        return 0
+    if cmd == 'touch':
+        run_touch()
         return 0
     r = run_login(email)
     print(r)
