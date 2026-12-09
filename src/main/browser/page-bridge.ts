@@ -437,7 +437,9 @@ const HUMAN_TYPING_HOSTS = [
   'gsshop.com',
   'payco.com',
   'shoemarker.co.kr',
-  'partner.hmall.com'
+  'partner.hmall.com',
+  // 롯데홈 파트너스(Nexacro): 값만 넣은 비밀번호는 '비밀번호를 입력해주세요' 경고가 뜬다(실기 2026-12-09)
+  'partners.lotteimall.com'
 ]
 
 function safeHost(wc: WebContents): string {
