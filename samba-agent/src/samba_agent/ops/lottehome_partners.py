@@ -48,6 +48,15 @@ DAILY_LOGIN_LIMIT = 5
 CODE_WAIT_S = 100
 # 유지 로봇: 20분마다 보기 전용 메뉴를 돌아가며 연다(12-07 실측 — 안 열린 화면 열기 또는 '조회'가 세션 3시간을 다시 채운다)
 KEEP_MENUS = ('주문배송조회', '실시간주문현황조회', '주문접수상세조회', 'SCM주문상세내역조회')
+# 왼쪽 메뉴가 'EC' 쪽으로 바뀌어 있으면 위 메뉴가 안 보인다(12-10 실측 — 출고확정처리를 연 뒤) — 그때 쓸 보기 전용 메뉴
+KEEP_MENUS_EC = ('배송조회', '예약주문조회', '단품별 미출고내역조회')
+# 세션이 끝나면 다음 통신에서 서버가 'Session is expired' 를 주고 화면은 알림창(확인)을 띄운다 — 확인을 눌러야
+# 로그인 화면으로 돌아가고, 그 전까지는 오른쪽 위 로그인 표시가 그대로 남는다(12-10 거짓 ok 의 원인)
+EXPIRED_RE = re.compile(r'세션|[Ss]ession|재로그인|다시 로그인')
+# 조회를 누른 뒤에도 남은 세션이 이보다 적으면 세션이 끝난 것으로 본다(12-10 아침 00:00:02 에서 멈춰 있었다)
+EXPIRED_LEFT_S = 5 * 60
+# 이메일 키 입력이 안 먹었을 때 다시 치기 전 기다림 — 앱은 사람이 그 탭을 만진 뒤 60초 동안 자동 키 입력을 막는다
+EMAIL_RETRY_WAIT_S = 65
 KEEP_INTERVAL_S = 20 * 60
 KEEP_START = dt.time(8, 0)
 KEEP_END = dt.time(17, 0)
@@ -110,6 +119,21 @@ def login_fields(page: str) -> tuple[int, int, int] | None:
     if pw is None or email is None or btn is None:
         return None
     return pw, email, btn
+
+
+def expired_alert(page: str) -> bool:
+    """세션 만료 알림창이 떠 있는가 — 알림 글은 긴 입력칸 값으로 잡힌다(로그인 실패 안내와 같은 창)."""
+    return any(v and len(v) > 8 and EXPIRED_RE.search(v) for _, v in textboxes(page))
+
+
+def email_missing(page: str) -> bool:
+    """'휴대폰번호 또는 이메일주소는 필수' 안내 — 이메일이 칸에 안 들어간 채 로그인을 눌렀다."""
+    return any(v and '필수' in v and '이메일' in v for _, v in textboxes(page))
+
+
+def logged_in_page(page: str) -> bool:
+    """로그인 표시가 있고 세션 만료 알림이 없을 때만 로그인된 것으로 본다."""
+    return LOGGED_IN_MARK in page and not expired_alert(page)
 
 
 def code_box(page: str, email_id: int) -> int | None:
@@ -314,7 +338,20 @@ def alert(text: str, emoji: str = 'red_circle') -> None:
 
 
 def is_logged_in(lh: Tool) -> bool:
-    return LOGGED_IN_MARK in _res(lh('get_page'))
+    return logged_in_page(_res(lh('get_page')))
+
+
+def clear_expired(lh: Tool) -> None:
+    """세션 만료 알림의 [확인]을 눌러 로그인 화면으로 돌린다(롯데 화면이 확인 뒤 새로 고친다)."""
+    page = _res(lh('get_page'))
+    ok_id = clickable_id(page, '확인')
+    if ok_id is not None:
+        lh('click', id=ok_id, label='세션 만료 확인')
+        time.sleep(6)
+    if LOGGED_IN_MARK in _res(lh('get_page')):
+        # 확인이 안 먹었으면 처음 화면을 다시 연다
+        lh('navigate', url=PARTNERS_URL)
+        time.sleep(8)
 
 
 def close_notice(lh: Tool) -> None:
@@ -332,8 +369,10 @@ def login(lh: Tool, mail: Tool, email: str) -> str:
     """'already' | 'ok' | 'limit' | 'fail: 사유'. 비밀번호·인증번호는 어디에도 남기지 않는다."""
     ensure_tab(lh, 'partners.lotteimall.com', PARTNERS_URL, PARTNERS_PROFILE)
     page = _res(lh('get_page'))
-    if LOGGED_IN_MARK in page:
+    if logged_in_page(page):
         return 'already'
+    if expired_alert(page):
+        clear_expired(lh)
     if _attempts_today(bump=False) >= DAILY_LOGIN_LIMIT:
         return 'limit'
     _attempts_today(bump=True)
@@ -341,7 +380,7 @@ def login(lh: Tool, mail: Tool, email: str) -> str:
     lh('navigate', url=PARTNERS_URL)
     time.sleep(8)
     page = _res(lh('get_page'))
-    if LOGGED_IN_MARK in page:
+    if logged_in_page(page):
         return 'already'
     fields = login_fields(page)
     if not fields:
@@ -352,17 +391,28 @@ def login(lh: Tool, mail: Tool, email: str) -> str:
     time.sleep(0.5)
     if _res(lh('fill_secret', elementId=pw_id, itemType='login', accountLabel=ACCOUNT_LABEL)) != 'ok':
         return 'fail: 저장된 비밀번호를 못 넣음(키마스터 잠김·계정 없음)'
-    lh('type', id=email_id, text=email, human=True)
-    time.sleep(0.7)
-    since = dt.datetime.now(KST).time()
-    # 로그인 버튼은 보통 click 이 먹었다(실측) — clickNative 는 눌리지 않았다
-    lh('click', id=btn_id, label='로그인')
     page = ''
-    for _ in range(6):
-        time.sleep(2)
-        page = _res(lh('get_page'))
-        if CODE_SENT_MARK in page or LOGGED_IN_MARK in page:
+    since = dt.datetime.now(KST).time()
+    for typing in range(2):
+        lh('type', id=email_id, text=email, human=True)
+        time.sleep(0.7)
+        since = dt.datetime.now(KST).time()
+        # 로그인 버튼은 보통 click 이 먹었다(실측) — clickNative 는 눌리지 않았다
+        lh('click', id=btn_id, label='로그인')
+        for _ in range(6):
+            time.sleep(2)
+            page = _res(lh('get_page'))
+            if CODE_SENT_MARK in page or LOGGED_IN_MARK in page:
+                break
+        if typing or not email_missing(page):
             break
+        # 이메일 키 입력이 안 먹었다 — 사람이 1분 안에 이 탭을 만지면 앱이 키 입력을 막고 값만 넣는데,
+        # 이 화면은 값만 넣으면 빈칸으로 본다(12-10 실측). 안내 [확인]을 닫고 1분 뒤 한 번만 다시 친다.
+        # 인증번호가 나가기 전 단계라 다시 해도 롯데 쪽 시도 횟수에 안 걸린다
+        ok_id = clickable_id(page, '확인')
+        if ok_id is not None:
+            lh('click', id=ok_id, label='확인')
+        time.sleep(EMAIL_RETRY_WAIT_S)
     if LOGGED_IN_MARK in page:
         return 'ok'
     if CODE_SENT_MARK not in page:
@@ -415,18 +465,28 @@ def session_left(lh: Tool) -> int | None:
     return None
 
 
-def touch(lh: Tool, n: int) -> str:
-    """보기 전용 메뉴 하나를 열어 세션을 다시 채운다."""
-    menu = KEEP_MENUS[n % len(KEEP_MENUS)]
-    found = _res(lh('find_elements', query=menu))
-    m = re.search(r'\[(\d+)\] clickable "%s"' % re.escape(menu), found)
-    if not m:
+def _find_menu(lh: Tool, n: int) -> tuple[str, int] | None:
+    """돌아가며 열 보기 전용 메뉴 하나를 찾는다(방송 쪽 메뉴, 안 보이면 EC 쪽 메뉴)."""
+    for names in (KEEP_MENUS, KEEP_MENUS_EC):
+        for k in range(len(names)):
+            menu = names[(n + k) % len(names)]
+            m = re.search(r'\[(\d+)\] clickable "%s"' % re.escape(menu), _res(lh('find_elements', query=menu)))
+            if m:
+                return menu, int(m.group(1))
+    return None
+
+
+def touch(lh: Tool, n: int) -> tuple[str, bool]:
+    """보기 전용 메뉴 하나를 열고 '조회'를 눌러 세션을 다시 채운다. (기록 글, 세션 끝남 여부)."""
+    found = _find_menu(lh, n)
+    if found is None:
         mid = clickable_id(_res(lh('get_page')), '메뉴')
         if mid is not None:
             lh('click', id=mid, label='메뉴')
             time.sleep(2)
-        m = re.search(r'\[(\d+)\] clickable "%s"' % re.escape(menu), _res(lh('find_elements', query=menu)))
-    ok = bool(m) and bool(lh('click', id=int(m.group(1)), label=menu).get('ok'))
+        found = _find_menu(lh, n)
+    menu = found[0] if found else '메뉴 없음'
+    ok = bool(found) and bool(lh('click', id=found[1], label=menu).get('ok'))
     time.sleep(6)
     left = session_left(lh)
     # 세션타임은 화면 글자 인식으로만 읽힌다 — 파트너스 탭이 화면에 안 보이면 못 읽으니, 그때는 늘 '조회'를 누른다
@@ -437,7 +497,10 @@ def touch(lh: Tool, n: int) -> str:
         time.sleep(5)
         left = session_left(lh)
         menu += '+조회'
-    return f'{menu} 열기 {"ok" if ok else "실패"} · 세션 남음 {left // 60 if left else "못 읽음"}분'
+    # 통신을 한 뒤라 세션이 끝났으면 만료 알림이 떠 있다 — 로그인 표시만 보고 ok 라고 하면 안 된다
+    expired = expired_alert(_res(lh('get_page'))) or (left is not None and left < EXPIRED_LEFT_S)
+    text = f'{menu} 열기 {"ok" if ok else "실패"} · 세션 남음 {left // 60 if left else "못 읽음"}분'
+    return (text + (' · 세션 끝남' if expired else ''), expired)
 
 
 def run_login(email: str) -> str:
@@ -490,8 +553,16 @@ def run_keep(email: str) -> None:
                     limit_alerted = True
             else:
                 close_notice(lh)
-                log(touch(lh, n))
+                text, expired = touch(lh, n)
+                log(text)
                 n += 1
+                if expired:
+                    # 로그인 표시는 남아 있어도 세션이 끝났다 — 알림을 닫고 바로 다시 로그인
+                    clear_expired(lh)
+                    r = run_login(email)
+                    if r == 'limit' and not limit_alerted:
+                        alert(f'오늘 자동 로그인 {DAILY_LOGIN_LIMIT}번 넘김 — 사장님 확인 필요')
+                        limit_alerted = True
         except BridgeBusy:
             log('삼바브라우저 바쁨(자동결제 등) — 이번 회차 건너뜀')
         except Exception as e:  # noqa: BLE001 — 유지 로봇은 한 회차 실패로 멈추지 않는다
@@ -517,7 +588,7 @@ def run_touch() -> None:
     """유지 한 번(시험용)."""
     lh = bridge(PARTNERS_LANE)
     close_notice(lh)
-    log(touch(lh, 0))
+    log(touch(lh, 0)[0])
 
 
 def main(argv: list[str]) -> int:
