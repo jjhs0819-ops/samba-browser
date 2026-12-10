@@ -118,3 +118,21 @@ def test_fail_then_recover() -> None:
     assert st == {'date': '2026-12-09', 'attempts': 1}
     # 실패 없이 성공하면 복구 알림 없음
     assert recover_notice(st) is None
+
+
+# ---------- 삼바브라우저 '바쁨'(409) 처리 — 12-10 자동결제 중 거짓 로그아웃 판정 ----------
+
+import httpx  # noqa: E402
+import pytest  # noqa: E402
+
+from samba_agent.ops.lottehome_partners import BridgeBusy, call_until_free  # noqa: E402
+
+
+def test_busy_then_free_returns_result():
+    replies = iter([httpx.Response(409, json={'error': 'busy'}), httpx.Response(200, json={'ok': True, 'result': 'x'})])
+    assert call_until_free(lambda: next(replies), wait_s=5, step_s=0) == {'ok': True, 'result': 'x'}
+
+
+def test_busy_too_long_raises_instead_of_empty_page():
+    with pytest.raises(BridgeBusy):
+        call_until_free(lambda: httpx.Response(409, json={'error': 'busy'}), wait_s=0, step_s=0)

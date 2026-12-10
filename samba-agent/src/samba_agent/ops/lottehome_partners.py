@@ -123,6 +123,33 @@ def code_box(page: str, email_id: int) -> int | None:
 # ---------- 브릿지 ----------
 
 
+class BridgeBusy(RuntimeError):
+    """삼바브라우저가 다른 로봇(자동결제 등)에 붙잡혀 오래 '바쁨'(409)만 준다."""
+
+
+# 자동결제 로봇은 레인 없이 브라우저를 통째로 쥐어서, 그동안 레인 요청은 모두 409 'busy' 를 받는다(12-10 실측).
+# 예전에는 빈 응답을 '로그아웃'으로 오해해 로그인을 시도하고 '로그인 칸을 못 찾음'으로 실패했다.
+BUSY_WAIT_S = 180
+BUSY_STEP_S = 5
+
+
+def call_until_free(
+    post: Callable[[], httpx.Response], wait_s: float = BUSY_WAIT_S, step_s: float = BUSY_STEP_S
+) -> dict[str, Any]:
+    """409 busy 면 잠깐 기다렸다 다시. wait_s 를 넘기면 BridgeBusy."""
+    deadline = time.monotonic() + wait_s
+    while True:
+        r = post()
+        if r.status_code != 409:
+            try:
+                return dict(r.json())
+            except ValueError:
+                return {'ok': False, 'result': f'HTTP {r.status_code}'}
+        if time.monotonic() >= deadline:
+            raise BridgeBusy('삼바브라우저가 다른 작업 중(바쁨)')
+        time.sleep(step_s)
+
+
 def bridge(lane: str) -> Tool:
     from samba_agent.settings import Settings
 
@@ -131,11 +158,9 @@ def bridge(lane: str) -> Tool:
     client = httpx.Client(timeout=100)
 
     def call(name: str, **args: Any) -> dict[str, Any]:
-        r = client.post(f'{s.bridge_url}/tool/{name}', headers=headers, json={'args': args})
-        try:
-            return dict(r.json())
-        except ValueError:
-            return {'ok': False, 'result': f'HTTP {r.status_code}'}
+        return call_until_free(
+            lambda: client.post(f'{s.bridge_url}/tool/{name}', headers=headers, json={'args': args})
+        )
 
     return call
 
@@ -421,6 +446,10 @@ def run_login(email: str) -> str:
         r = login(lh, mail, email)
     except httpx.HTTPError as e:
         r = f'fail: 삼바브라우저 연결 실패 {type(e).__name__}'
+    except BridgeBusy:
+        # 로그인 도중 브라우저를 뺏겼다 — 실패 알림 없이 다음 회차에 다시
+        log('삼바브라우저 바쁨 — 로그인 도중 멈춤, 다음 회차에 다시')
+        return 'busy'
     if r == 'ok':
         log('자동 로그인 ok')
         st = _load_state()
@@ -463,6 +492,8 @@ def run_keep(email: str) -> None:
                 close_notice(lh)
                 log(touch(lh, n))
                 n += 1
+        except BridgeBusy:
+            log('삼바브라우저 바쁨(자동결제 등) — 이번 회차 건너뜀')
         except Exception as e:  # noqa: BLE001 — 유지 로봇은 한 회차 실패로 멈추지 않는다
             log(f'오류 {e!r}'[:200])
         time.sleep(KEEP_INTERVAL_S)
