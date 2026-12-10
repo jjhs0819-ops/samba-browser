@@ -136,3 +136,73 @@ def test_busy_then_free_returns_result():
 def test_busy_too_long_raises_instead_of_empty_page():
     with pytest.raises(BridgeBusy):
         call_until_free(lambda: httpx.Response(409, json={'error': 'busy'}), wait_s=0, step_s=0)
+
+
+# ---------- 12-10 거짓 ok·이메일 재입력 ----------
+
+_EXPIRED_PAGE = '''INTERACTIVE ELEMENTS:
+[21] clickable "비밀번호 변경 (만료 83일 남음)"
+[24] clickable "조회"
+[200] textbox value="세션이 만료되었습니다. 다시 로그인 하십시오."
+[201] clickable "확인"
+'''
+_ALIVE_PAGE = '''INTERACTIVE ELEMENTS:
+[16] textbox value=""
+[8] textbox value="휴대폰번호 또는 이메일주소"
+[21] clickable "비밀번호 변경 (만료 83일 남음)"
+[30] textbox value="-"
+'''
+_EMAIL_MISSING_PAGE = '''INTERACTIVE ELEMENTS:
+[8] textbox value="a@b.com"
+[90] textbox value="로그인을 진행 할 수 없습니다. 휴대폰번호 또는 이메일주소는 필수 입니다."
+[91] clickable "확인"
+'''
+
+
+def test_expired_alert_is_not_logged_in() -> None:
+    from samba_agent.ops.lottehome_partners import expired_alert, logged_in_page
+
+    assert expired_alert(_EXPIRED_PAGE)
+    assert not logged_in_page(_EXPIRED_PAGE)
+    # 로그인 표시의 '(만료 83일 남음)' 이나 숨은 로그인칸 안내는 만료가 아니다
+    assert not expired_alert(_ALIVE_PAGE)
+    assert logged_in_page(_ALIVE_PAGE)
+
+
+def test_email_missing_notice() -> None:
+    from samba_agent.ops.lottehome_partners import email_missing, expired_alert
+
+    assert email_missing(_EMAIL_MISSING_PAGE)
+    assert not email_missing(_ALIVE_PAGE)
+    # 로그인 실패 안내('로그인을 진행 할 수 없습니다')를 세션 만료로 보지 않는다
+    assert not expired_alert(_EMAIL_MISSING_PAGE)
+
+
+def test_touch_reports_expired_after_lookup(monkeypatch) -> None:
+    from samba_agent.ops import lottehome_partners as m
+
+    monkeypatch.setattr(m.time, 'sleep', lambda _s: None)
+    monkeypatch.setattr(m, 'session_left', lambda _lh: None)
+    pages = {'find_elements': '[116] clickable "배송조회"\n[24] clickable "조회"', 'get_page': _EXPIRED_PAGE}
+
+    def lh(name: str, **_kw: object) -> dict[str, object]:
+        if name == 'click':
+            return {'ok': True, 'result': 'ok'}
+        return {'ok': True, 'result': pages.get(name, '')}
+
+    text, expired = m.touch(lh, 0)
+    assert expired and '배송조회' in text and '세션 끝남' in text
+
+
+def test_touch_alive_when_session_refilled(monkeypatch) -> None:
+    from samba_agent.ops import lottehome_partners as m
+
+    monkeypatch.setattr(m.time, 'sleep', lambda _s: None)
+    monkeypatch.setattr(m, 'session_left', lambda _lh: 179 * 60)
+    pages = {'find_elements': '[71] clickable "주문배송조회"\n[24] clickable "조회"', 'get_page': _ALIVE_PAGE}
+
+    def lh(name: str, **_kw: object) -> dict[str, object]:
+        return {'ok': True, 'result': 'ok' if name == 'click' else pages.get(name, '')}
+
+    text, expired = m.touch(lh, 0)
+    assert not expired and '열기 ok' in text
