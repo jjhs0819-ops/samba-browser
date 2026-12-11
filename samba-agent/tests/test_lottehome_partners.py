@@ -206,3 +206,18 @@ def test_touch_alive_when_session_refilled(monkeypatch) -> None:
 
     text, expired = m.touch(lh, 0)
     assert not expired and '열기 ok' in text
+
+
+def test_touch_expired_when_back_on_login_screen(monkeypatch) -> None:
+    from samba_agent.ops import lottehome_partners as m
+
+    monkeypatch.setattr(m.time, 'sleep', lambda _s: None)
+    monkeypatch.setattr(m, 'session_left', lambda _lh: None)
+    login_screen = '[1] clickable "로그인"\n[8] textbox value="휴대폰번호 또는 이메일주소"\n'
+    pages = {'find_elements': '[116] clickable "배송조회"\n[24] clickable "조회"', 'get_page': login_screen}
+
+    def lh(name: str, **_kw: object) -> dict[str, object]:
+        return {'ok': True, 'result': 'ok' if name == 'click' else pages.get(name, '')}
+
+    text, expired = m.touch(lh, 0)
+    assert expired and '알림' not in text
