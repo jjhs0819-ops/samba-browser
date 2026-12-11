@@ -24,7 +24,10 @@ def test_vouchers_nine_kinds_big_first():
 
 
 def test_greedy_plan_never_exceeds():
-    assert f.greedy_plan(150_000) == [100_000, 50_000]
+    assert f.greedy_plan(150_000, buy.VOUCHERS) == [100_000, 50_000]
+    # 로봇 기본은 7만원권 이하만(10만원 이상은 롯데카드 ARS)
+    assert f.greedy_plan(150_000) == [70_000, 70_000, 10_000]
+    assert [v.amount for v in buy.ROBOT_VOUCHERS] == [70_000, 50_000, 30_000, 20_000, 10_000]
     assert f.greedy_plan(9_999) == []
     for need in (0, 10_000, 273_610, 1_999_999):
         assert sum(f.greedy_plan(need)) <= need
@@ -127,7 +130,7 @@ def _filler(tmp_path: Path, reg: Reg, shop: Shop, buyers=('buy-1', 'buy-2', 'buy
         state_path=tmp_path / 's.json',
         progress_path=tmp_path / 'p.jsonl',
         sleep=lambda s: None,
-        **kw,
+        **{'vouchers': buy.VOUCHERS, **kw},
     )
     return fl, seen, note
 
@@ -229,6 +232,7 @@ def test_not_signed_in_relogins_once(tmp_path: Path):
         state_path=tmp_path / 's.json',
         progress_path=None,
         sleep=lambda s: None,
+        vouchers=buy.VOUCHERS,
     )
     out = fl.run()
     assert out['result'] == f.R_DONE
@@ -252,6 +256,7 @@ def test_redeem_failure_stops(tmp_path: Path):
         state_path=tmp_path / 's.json',
         progress_path=None,
         sleep=lambda s: None,
+        vouchers=buy.VOUCHERS,
     )
     out = fl.run()
     assert out['result'] == f.R_STOPPED and out['paid'] == 1
@@ -432,3 +437,13 @@ def test_lane_alert_from_app_log_becomes_limit(tmp_path: Path):
     )
     with pytest.raises(buy.LimitReached):
         rn.open_checkout()
+
+
+def test_robot_default_skips_100k_and_up(tmp_path: Path):
+    reg = Reg(1_800_000)
+    shop = Shop({'buy-1': {a: 10 for a in ALL}})
+    fl, _, _ = _filler(tmp_path, reg, shop, buyers=('buy-1',), vouchers=buy.ROBOT_VOUCHERS)
+    out = fl.run()
+    assert out['result'] == f.R_DONE
+    assert [a for _, _, a in shop.calls] == [70_000, 70_000, 50_000, 10_000]
+    assert reg.bal == 2_000_000

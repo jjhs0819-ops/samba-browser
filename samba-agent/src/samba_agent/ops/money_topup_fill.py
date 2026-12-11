@@ -475,7 +475,9 @@ def default_buyers() -> list[str]:
     return list(dict.fromkeys(out))
 
 
-def greedy_plan(remaining: int, vouchers: tuple[buy.Voucher, ...] = buy.VOUCHERS) -> list[int]:
+def greedy_plan(
+    remaining: int, vouchers: tuple[buy.Voucher, ...] = buy.ROBOT_VOUCHERS
+) -> list[int]:
     """한도를 모를 때의 예상 — 남은 금액을 큰 권부터 넘지 않게 채우는 액면가 목록(창이 뜨면 실제로는 달라진다)."""
     out: list[int] = []
     left = max(0, remaining)
@@ -501,7 +503,7 @@ class RotatingFiller:
     pay: Callable[[bool, str, int], dict[str, Any]]  # (force, 구매 계정, 액면가) → pay 요약
     max_count: int = DEFAULT_ROTATE_MAX
     target_krw: int = TARGET_KRW
-    vouchers: tuple[buy.Voucher, ...] = buy.VOUCHERS
+    vouchers: tuple[buy.Voucher, ...] = buy.ROBOT_VOUCHERS
     redeem_link_fn: Callable[..., redeem.RedeemResult] = redeem.redeem_link_once
     # 확인불가 재판정: (pay 요약, 구매 계정) → (판정, 주문번호). None 이면 재판정 없이 멈춘다
     rejudge: Callable[[dict[str, Any], str], tuple[str, str | None]] | None = None
@@ -909,7 +911,7 @@ def main(argv: list[str] | None = None) -> int:
                 buyers=buyers,
                 pay=lambda force, buyer, amount: run_pay_for(force, buyer, amount),
                 max_count=max(0, a.max_count),
-                vouchers=(buy.voucher_for(a.amount),) if a.amount else buy.VOUCHERS,
+                vouchers=(buy.voucher_for(a.amount),) if a.amount else buy.ROBOT_VOUCHERS,
                 rejudge=lambda ps, buyer: rejudge_by_history(ps, lambda: reg.voucher_orders(buyer)),
                 force_first=a.force_first,
             )

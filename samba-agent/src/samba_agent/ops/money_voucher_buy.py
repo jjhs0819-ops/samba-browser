@@ -84,6 +84,10 @@ VOUCHERS: tuple[Voucher, ...] = (
     Voucher('4756090', 10_000),
 )
 DEFAULT_VOUCHER = next(v for v in VOUCHERS if v.amount == AMOUNT_KRW)
+# 로봇이 실제로 돌려 사는 종류 — 7만원권 이하만(사장님 2026-12-11: 10만원 결제 첫 시도에 롯데카드 ARS 본인인증이 떠서
+# 10만원권 이상은 뺌). SAMBA_MONEY_MAX_VOUCHER 로 바꿀 수 있다
+ROBOT_MAX_VOUCHER = int(os.environ.get('SAMBA_MONEY_MAX_VOUCHER') or 70_000)
+ROBOT_VOUCHERS: tuple[Voucher, ...] = tuple(v for v in VOUCHERS if v.amount <= ROBOT_MAX_VOUCHER)
 
 
 def voucher_for(amount: int) -> Voucher:
