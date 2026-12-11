@@ -158,6 +158,16 @@ def code_box(page: str, email_id: int) -> int | None:
     return None
 
 
+def extend_notice(today: dt.date) -> str:
+    """발송약정연장 창 '요청 상세사유'에 무조건 넣는 고객 안내문(사장님 지정 12-11) — 고객에게 알림톡으로 간다."""
+    end = today + dt.timedelta(days=7)
+    return (
+        f'예상 배송 일정은 {today.month}월 {today.day}일~{end.month}월 {end.day}일 입니다. '
+        '불편을 드려 죄송합니다. 최대한 빠르게 배송이 될 수 있도록 노력하겠습니다. '
+        '조금만 더 기다려주시면 감사하겠습니다.'
+    )
+
+
 # ---------- 브릿지 ----------
 
 

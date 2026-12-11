@@ -229,3 +229,13 @@ def test_error_popup_at_page_text_end() -> None:
     assert error_popup('INTERACTIVE ELEMENTS:\n\nPAGE TEXT:\n… SCM주문상세내역조회 확인 오류 확인 경고')
     assert error_popup('PAGE TEXT:\n… 판매현황분석 > SCM주문상세내역조회 확인 오류')
     assert not error_popup('PAGE TEXT:\n… 공지사항 오류신고 안내 조회')
+
+
+def test_extend_notice_today_to_plus7() -> None:
+    import datetime as dt
+
+    from samba_agent.ops.lottehome_partners import extend_notice
+
+    assert extend_notice(dt.date(2026, 12, 11)).startswith('예상 배송 일정은 12월 11일~12월 18일 입니다. 불편을 드려')
+    assert '1월 2일' in extend_notice(dt.date(2026, 12, 26))  # 해 넘김
+    assert extend_notice(dt.date(2026, 12, 11)).endswith('조금만 더 기다려주시면 감사하겠습니다.')
