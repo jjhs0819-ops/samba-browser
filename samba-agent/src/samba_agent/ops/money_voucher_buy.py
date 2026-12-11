@@ -103,6 +103,37 @@ LIMIT_RE = re.compile(
 )
 
 
+# 무신사의 '구매수량 초과'는 페이지 경고창(alert)이다(실기 2026-12-11: "다음 상품의 최대 구매수량을 이미 구매하셨으므로
+# 더 이상 구매하실 수 없습니다. 30일 동안 최대 10개까지"). 앱은 레인 탭의 경고창을 닫고 문구를 앱 로그에만 남긴다
+# (브릿지 결과에는 안 붙는다 — takeDialogMessage 가 사람 창의 활성 탭 기준). 그래서 같은 PC 의 앱 로그를 읽는다
+APP_LOG = Path(os.environ.get('SAMBA_APP_LOG') or (ROOT.parent / 'app-dev.log'))
+_APP_DIALOG_RE = re.compile(r'페이지 대화상자 alert [^:\n]*:\s*(.*?)\s*@\s*(\S+)', re.DOTALL)
+
+
+def app_log_size(path: Path | None = None) -> int | None:
+    try:
+        return (path or APP_LOG).stat().st_size
+    except OSError:
+        return None
+
+
+def app_dialogs_since(offset: int | None, goods_no: str, path: Path | None = None) -> list[str]:
+    """앱 로그에서 offset 뒤에 그 상품 화면에서 뜬 경고창 문구들. 못 읽으면 빈 목록."""
+    if offset is None:
+        return []
+    try:
+        with (path or APP_LOG).open('rb') as fp:
+            fp.seek(offset)
+            text = fp.read(2_000_000).decode('utf-8', errors='replace')
+    except OSError:
+        return []
+    out = []
+    for m in _APP_DIALOG_RE.finditer(text):
+        if f'/products/{goods_no}' in m.group(2):
+            out.append(re.sub(r'\s+', ' ', m.group(1)).strip())
+    return out
+
+
 def is_limit_message(text: str) -> bool:
     """선물하기 뒤 뜬 창·화면 문구가 '구매수량 초과(더 살 수 없음)'인가."""
     return bool(LIMIT_RE.search(re.sub(r'\s+', ' ', text or '')))
@@ -1059,6 +1090,9 @@ class Runner:
     # 구매 계정(삼바브라우저 프로필 = 키마스터 라벨)·살 상품권 종류
     profile: str = PROFILE
     voucher: Voucher = DEFAULT_VOUCHER
+    # 앱 로그 경고창 읽기(테스트에서 바꾼다)
+    app_log_size: Callable[[], int | None] = app_log_size
+    app_dialogs: Callable[[int | None, str], list[str]] = app_dialogs_since
 
     def save(self, **kw: object) -> None:
         self.run.update(kw)
@@ -1094,12 +1128,17 @@ class Runner:
 
     # ─ 2. 주문서 ─
     def open_checkout(self) -> OrderForm:
+        log_at = self.app_log_size()
         raw = self.bridge.call(
             'run_js', code=_js(_OPEN_JS, URL=self.voucher.url, PROFILE=self.profile)
         ).result
-        # 선물하기 뒤 무신사 경고창(alert)은 앱이 닫고 결과 머리에 `page dialog: "…"` 로 붙여 준다
+        # 선물하기 뒤 무신사 경고창(alert) — 결과 머리 `page dialog: "…"`(사람 창일 때) 또는 앱 로그(레인 탭일 때)
         body, dialogs = split_page_dialogs(raw)
         r = _json(body)
+        if not r.get('ok'):
+            # 로그는 조금 늦게 쓰일 수 있다
+            self.sleep(0.5)
+            dialogs = [*dialogs, *self.app_dialogs(log_at, self.voucher.goods_no)]
         if dialogs:
             r.setdefault('fresh', [])
             r['fresh'] = [*dialogs, *r['fresh']]

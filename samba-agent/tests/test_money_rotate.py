@@ -379,3 +379,56 @@ def test_gift_click_alert_becomes_limit(tmp_path: Path):
     with pytest.raises(buy.LimitReached):
         rn.open_checkout()
     assert rn.summary['gift_dialogs'] == ['최대 구매수량을 초과하여 구매하실 수 없습니다.']
+
+
+def test_app_log_dialog_parse(tmp_path: Path):
+    log = tmp_path / 'app.log'
+    log.write_text('앞줄\n', encoding='utf-8')
+    at = buy.app_log_size(log)
+    with log.open('a', encoding='utf-8') as fp:
+        fp.write(
+            '권한 조회 거부: geolocation\n'
+            '페이지 대화상자 alert 확인: 다음 상품의 최대 구매수량을 이미 구매하셨으므로 더 이상 구매하실 수 없습니다.\n'
+            '30일 동안 최대 10개까지 @ www.musinsa.com/products/4762611\n'
+            '페이지 대화상자 alert 확인: 다른 상품 @ www.musinsa.com/products/4762773\n'
+        )
+    got = buy.app_dialogs_since(at, '4762611', log)
+    assert got == [
+        '다음 상품의 최대 구매수량을 이미 구매하셨으므로 더 이상 구매하실 수 없습니다. 30일 동안 최대 10개까지'
+    ]
+    assert buy.is_limit_message(got[0])
+    assert buy.app_dialogs_since(None, '4762611', log) == []
+
+
+def test_lane_alert_from_app_log_becomes_limit(tmp_path: Path):
+    import pytest
+
+    class _Res:
+        def __init__(self, text: str) -> None:
+            self.result = text
+
+    class Bridge:
+        def call(self, name: str, **kw: Any) -> _Res:
+            return _Res(
+                '{"ok": false, "tab": "t1", "why": "선물하기 뒤 주문서로 안 넘어감", "fresh": []}'
+            )
+
+    rn = buy.Runner(
+        Bridge(),
+        'checkout',
+        'link',
+        1,
+        Note(),
+        tmp_path / 's.json',
+        buy._new_run('checkout'),  # type: ignore[arg-type]
+        voucher=buy.voucher_for(70_000),
+        profile='buy-1',
+        app_log_size=lambda: 10,
+        app_dialogs=lambda at, goods: (
+            ['다음 상품의 최대 구매수량을 이미 구매하셨으므로 더 이상 구매하실 수 없습니다.']
+            if at == 10 and goods == '4762611'
+            else []
+        ),
+    )
+    with pytest.raises(buy.LimitReached):
+        rn.open_checkout()
