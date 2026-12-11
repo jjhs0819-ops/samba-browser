@@ -221,3 +221,11 @@ def test_touch_expired_when_back_on_login_screen(monkeypatch) -> None:
 
     text, expired = m.touch(lh, 0)
     assert expired and '알림' not in text
+
+
+def test_error_popup_at_page_text_end() -> None:
+    from samba_agent.ops.lottehome_partners import error_popup
+
+    assert error_popup('INTERACTIVE ELEMENTS:\n\nPAGE TEXT:\n… SCM주문상세내역조회 확인 오류 확인 경고')
+    assert error_popup('PAGE TEXT:\n… 판매현황분석 > SCM주문상세내역조회 확인 오류')
+    assert not error_popup('PAGE TEXT:\n… 공지사항 오류신고 안내 조회')
