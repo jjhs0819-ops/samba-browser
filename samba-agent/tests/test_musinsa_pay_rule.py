@@ -541,6 +541,107 @@ def test_머니_부족이어도_역마진이면_충전요청이_아니라_마진
     assert e.value.payload['cost'] == 89000
 
 
+# ---- 규칙 ④ 무신사머니 부족 → 무신사페이 × 넥슨 현대카드(사용자 2026-12-11) ----
+# 실기 2026-12-11 buy-1 주문서: 무신사페이 맨 앞 카드 '현대카드 (250*) 신용카드 일시불'
+
+
+def _nexon_read(active: str = '현대카드 (250*)', balance: int = 50000) -> dict[str, object]:
+    pay = {**INFO['pay'], 'active_card': active, 'hyundai': {'discount': 0, 'remain': None, 'billed': None}}
+    return {**INFO, 'tiles': [], 'pay': pay, 'money': {**INFO['money'], 'balance': balance}}
+
+
+def test_넥슨_카드_판별() -> None:
+    from samba_agent.agents.buyer import is_fallback_card
+
+    assert is_fallback_card('현대카드 (250*)', '2503')
+    assert is_fallback_card('현대카드 (2503) 신용카드 일시불', '2503')
+    assert is_fallback_card('현대카드 (250*) 할인 적용 중', '2503')
+    assert not is_fallback_card('무신사 현대카드 (3104)', '2503')
+    assert not is_fallback_card('무신사 현대카드 (250*)', '2503')
+    assert not is_fallback_card('현대카드 (2501)', '2503')
+    assert not is_fallback_card('현대카드 (251*)', '2503')
+    assert not is_fallback_card('NH카드 (275*)', '2503')
+    assert not is_fallback_card('현대카드 (250*)', '')
+
+
+def test_넥슨_끝자리_설정(monkeypatch) -> None:
+    from samba_agent.agents.buyer import FALLBACK_CARD_ENV, fallback_card_last4
+
+    monkeypatch.delenv(FALLBACK_CARD_ENV, raising=False)
+    assert fallback_card_last4() == '2503'
+    monkeypatch.setenv(FALLBACK_CARD_ENV, '')
+    assert fallback_card_last4() == ''
+    monkeypatch.setenv(FALLBACK_CARD_ENV, '1234')
+    assert fallback_card_last4() == '1234'
+    monkeypatch.setenv(FALLBACK_CARD_ENV, '12')
+    assert fallback_card_last4() == ''
+
+
+@respx.mock
+def test_머니_부족이면_넥슨_현대카드로(musinsa, monkeypatch) -> None:
+    monkeypatch.delenv('SAMBA_MUSINSA_FALLBACK_CARD', raising=False)
+    calls: list = []
+    _mock(_nexon_read(), {}, calls)
+    snap = _snap()
+    musinsa._apply_payment_quotes(_a(), 'buy-1', snap)
+    assert (snap['pay_method'], snap['pay_card'], snap['pay_card_name']) == ('무신사페이', '현대카드 (250', '현대카드 (250')
+    # 원가 = 실제 결제 금액(청구할인 계수 안 곱함)
+    assert (snap['cost'], snap['pay_amount'], snap['billed_discount']) == (76300, 76300, 0.0)
+    assert not snap.get('pay_tile')
+
+
+@respx.mock
+def test_머니_충분하면_넥슨이_아니라_머니(musinsa, monkeypatch) -> None:
+    monkeypatch.delenv('SAMBA_MUSINSA_FALLBACK_CARD', raising=False)
+    calls: list = []
+    _mock(_nexon_read(balance=500000), {}, calls)
+    snap = _snap()
+    musinsa._apply_payment_quotes(_a(), 'buy-1', snap)
+    assert snap['pay_method'] == '무신사머니'
+
+
+@respx.mock
+def test_맨_앞_카드가_넥슨이_아니면_사람에게(musinsa, monkeypatch) -> None:
+    monkeypatch.delenv('SAMBA_MUSINSA_FALLBACK_CARD', raising=False)
+    calls: list = []
+    _mock(_nexon_read(active='NH카드 (275*)'), {}, calls)
+    with pytest.raises(AgentFailure) as e:
+        musinsa._apply_payment_quotes(_a(), 'buy-1', _snap())
+    assert e.value.fail_reason is FailReason.MONEY_INSUFFICIENT
+    assert '넥슨 현대카드' in e.value.reason and 'NH카드' in e.value.reason
+
+
+@respx.mock
+def test_넥슨_설정을_비우면_예전처럼_충전요청(musinsa, monkeypatch) -> None:
+    monkeypatch.setenv('SAMBA_MUSINSA_FALLBACK_CARD', '')
+    calls: list = []
+    _mock(_nexon_read(), {}, calls)
+    with pytest.raises(AgentFailure) as e:
+        musinsa._apply_payment_quotes(_a(), 'buy-1', _snap())
+    assert e.value.fail_reason is FailReason.MONEY_INSUFFICIENT
+
+
+@respx.mock
+def test_현대_한도가_남으면_넥슨이_아니라_무신사_현대(musinsa, monkeypatch) -> None:
+    monkeypatch.delenv('SAMBA_MUSINSA_FALLBACK_CARD', raising=False)
+    calls: list = []
+    _mock({**INFO, 'money': {**INFO['money'], 'balance': 0}}, {}, calls)
+    snap = _snap()
+    musinsa._apply_payment_quotes(_a(), 'buy-1', snap)
+    assert snap['pay_card'] == '무신사 현대카드'
+
+
+@respx.mock
+def test_프로모션_종료_머니강제도_머니가_모자라면_넥슨(musinsa, monkeypatch) -> None:
+    monkeypatch.delenv('SAMBA_MUSINSA_FALLBACK_CARD', raising=False)
+    calls: list = []
+    _mock(_nexon_read(), {}, calls)
+    snap = _snap()
+    a = _a().model_copy(update={'options': {'force_money': '1'}})
+    musinsa._apply_payment_quotes(a, 'buy-1', snap)
+    assert snap['pay_card'] == '현대카드 (250'
+
+
 def test_실패에도_근거값이_결과에_실린다() -> None:
     from samba_agent.agents.base import run_agent
 

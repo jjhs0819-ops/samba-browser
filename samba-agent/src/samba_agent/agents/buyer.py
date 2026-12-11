@@ -849,6 +849,65 @@ def money_choice(info: dict[str, object]) -> dict[str, object] | None:
     }
 
 
+# 규칙 ④(사용자 2026-12-11): 무신사머니가 모자라면 무신사페이 × 넥슨 현대카드. 끝자리는 설정값(비우면 ④ 끔).
+# 무신사페이 카드 줄에는 '현대카드 (250*)' 처럼 끝자리 하나가 가려져 보인다 — 이름이 정확히 '현대카드'이고
+# 앞 세 자리가 맞으면 그 카드다('무신사 현대카드 (3104)' 는 이름이 달라 아니다).
+# 카드 슬라이드는 끌어 넘기는 방식뿐이라 로봇이 옮길 수 없다(실기 2026-12-11) — 맨 앞(기본) 카드일 때만 쓴다.
+FALLBACK_CARD_ENV = 'SAMBA_MUSINSA_FALLBACK_CARD'
+FALLBACK_CARD_DEFAULT = '2503'
+FALLBACK_CARD_NAME = '현대카드'
+
+
+def fallback_card_last4() -> str:
+    """④ 카드 끝자리(설정값). 비어 있거나 숫자 4자리가 아니면 '' — ④ 를 쓰지 않는다."""
+    v = os.environ.get(FALLBACK_CARD_ENV, FALLBACK_CARD_DEFAULT).strip()
+    return v if re.fullmatch(r'\d{4}', v) else ''
+
+
+def fallback_card_key(last4: str) -> str:
+    """결제 직전 화면 카드 대조 글자 — '현대카드 (250'. 가려진 넷째 자리는 빼고 본다."""
+    return f'{FALLBACK_CARD_NAME} ({last4[:3]}'
+
+
+def is_fallback_card(card: str, last4: str) -> bool:
+    """무신사페이 카드 글자가 ④ 카드(이름 '현대카드' + 끝자리)인가. 넷째 자리가 '*' 로 가려져도 된다."""
+    m = re.fullmatch(r'(.+?)\s*\(\s*(\d{3})(\d|\*)\s*\)', clean_pay_card_name(card))
+    if not m or not last4:
+        return False
+    return m.group(1).strip() == FALLBACK_CARD_NAME and m.group(2) == last4[:3] and m.group(3) in ('*', last4[3])
+
+
+def clean_pay_card_name(card: str) -> str:
+    """'현대카드 (250*) 신용카드 일시불 할인 적용 중' → '현대카드 (250*)'."""
+    text = re.sub(r'할인 적용 중', ' ', card or '')
+    text = re.sub(r'(신용카드|체크카드).*$', ' ', text)
+    return re.sub(r'\s+', ' ', text).strip()
+
+
+def fallback_card_choice(info: dict[str, object], last4: str) -> tuple[dict[str, object] | None, str]:
+    """규칙 ④: 무신사페이 맨 앞 카드가 넥슨 현대카드면 그 결제. (고른 것, 못 고른 이유)."""
+    if not last4:
+        return None, '넥슨 현대카드 결제 꺼짐(설정 비어 있음)'
+    pay = info.get('pay')
+    if not isinstance(pay, dict):
+        return None, '주문서에 무신사페이 없음'
+    active = str(pay.get('active_card') or '')
+    paid = _as_float(pay.get('cost'))
+    if not is_fallback_card(active, last4):
+        return None, f'무신사페이 맨 앞 카드가 넥슨 현대카드({last4[:3]}*)가 아님({active or "모름"})'
+    if paid <= 0:
+        return None, '무신사페이 결제액을 못 읽음'
+    return {
+        'method': '무신사페이',
+        'card': fallback_card_key(last4),
+        'paid': paid,
+        'billed_discount': 0.0,
+        'reward': _as_float(pay.get('reward')),
+        'tile': None,
+        'why': f'무신사머니 부족 → 넥슨 현대카드({clean_pay_card_name(active)})',
+    }, ''
+
+
 def pay_label(chosen: dict[str, object]) -> str:
     """'무신사페이/NH카드' 또는 '무신사머니'."""
     method = str(chosen.get('method') or '무신사페이')
@@ -3521,12 +3580,17 @@ class BuyerAgent(AgentBase):
                 money = info.get('money') if isinstance(info.get('money'), dict) else {}
                 balance = _as_float(money.get('balance')) if isinstance(money, dict) else 0.0
                 cost = _as_float(money.get('cost')) if isinstance(money, dict) else 0.0
-                self._stop_if_margin_short(a, account, snap, cost or base, '무신사머니 결제 가정')
-                raise AgentFailure(
-                    'needs_human',
-                    f'무신사머니 잔액 {balance:,.0f}원 < 결제액 {cost:,.0f}원 — 충전 필요, 결제 안 함',
-                    FailReason.MONEY_INSUFFICIENT,
-                )
+                # ④ 머니가 모자라면 무신사페이 × 넥슨 현대카드(사용자 2026-12-11). 마진은 아래 공통 검사가 본다
+                chosen, why_not = fallback_card_choice(info, fallback_card_last4())
+                if chosen is None:
+                    self._stop_if_margin_short(a, account, snap, cost or base, '무신사머니 결제 가정')
+                    raise AgentFailure(
+                        'needs_human',
+                        f'무신사머니 잔액 {balance:,.0f}원 < 결제액 {cost:,.0f}원 — 충전 필요, 결제 안 함'
+                        f' ({why_not})',
+                        FailReason.MONEY_INSUFFICIENT,
+                    )
+                self.note('결제 규칙', f'무신사머니 잔액 {balance:,.0f}원 < 결제액 {cost:,.0f}원 — 넥슨 현대카드로')
         out_of_pocket = chosen['paid'] - chosen['billed_discount']
         used = _as_float(snap.get('points_used'))
         snap['cost'] = round(
