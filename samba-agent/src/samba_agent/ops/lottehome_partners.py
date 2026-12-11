@@ -126,6 +126,13 @@ def expired_alert(page: str) -> bool:
     return any(v and len(v) > 8 and EXPIRED_RE.search(v) for _, v in textboxes(page))
 
 
+def alert_text(page: str) -> str:
+    """떠 있는 알림창 글(긴 입력칸 값 중 문장인 것). 없으면 빈 글."""
+    return next(
+        (v for _, v in textboxes(page) if v and len(v) > 15 and '@' not in v and v != LOGIN_SCREEN_MARK), ''
+    )
+
+
 def email_missing(page: str) -> bool:
     """'휴대폰번호 또는 이메일주소는 필수' 안내 — 이메일이 칸에 안 들어간 채 로그인을 눌렀다."""
     return any(v and '필수' in v and '이메일' in v for _, v in textboxes(page))
@@ -497,9 +504,19 @@ def touch(lh: Tool, n: int) -> tuple[str, bool]:
         time.sleep(5)
         left = session_left(lh)
         menu += '+조회'
-    # 통신을 한 뒤라 세션이 끝났으면 만료 알림이 떠 있다 — 로그인 표시만 보고 ok 라고 하면 안 된다
-    expired = expired_alert(_res(lh('get_page'))) or (left is not None and left < EXPIRED_LEFT_S)
+    # 통신을 한 뒤라 세션이 끝났으면 만료 알림이 뜨거나(확인 전) 화면이 로그인 화면으로 돌아가 있다(확인 뒤·새로고침)
+    # — 로그인 표시만 보고 ok 라고 하면 안 된다(12-10 시험: 쿠키를 지우자 조회 뒤 로그인 화면으로 돌아갔다)
+    time.sleep(3)
+    page = _res(lh('get_page'))
+    expired = (
+        expired_alert(page)
+        or LOGGED_IN_MARK not in page
+        or (left is not None and left < EXPIRED_LEFT_S)
+    )
     text = f'{menu} 열기 {"ok" if ok else "실패"} · 세션 남음 {left // 60 if left else "못 읽음"}분'
+    notice = alert_text(page)
+    if notice:
+        text += f' · 알림 "{notice[:60]}"'
     return (text + (' · 세션 끝남' if expired else ''), expired)
 
 
