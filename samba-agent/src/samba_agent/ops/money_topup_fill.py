@@ -834,6 +834,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument('--plan', action='store_true', help='잔액만 읽어 계획 출력(결제 안 함)')
     ap.add_argument(
+        '--amount',
+        type=int,
+        default=None,
+        choices=tuple(v.amount for v in buy.VOUCHERS),
+        help='시험: 이 액면가 한 종류만 산다(없으면 9종류 큰 금액부터)',
+    )
+    ap.add_argument(
         '--force-first',
         action='store_true',
         help='첫 장도 pay --force (오늘 결제 기록을 사람이 확인했을 때만)',
@@ -902,6 +909,7 @@ def main(argv: list[str] | None = None) -> int:
                 buyers=buyers,
                 pay=lambda force, buyer, amount: run_pay_for(force, buyer, amount),
                 max_count=max(0, a.max_count),
+                vouchers=(buy.voucher_for(a.amount),) if a.amount else buy.VOUCHERS,
                 rejudge=lambda ps, buyer: rejudge_by_history(ps, lambda: reg.voucher_orders(buyer)),
                 force_first=a.force_first,
             )
