@@ -347,3 +347,35 @@ def test_slack_card_format():
     n = auto.slack_card('xoxb-test', '#무신사머니', post)
     assert n('warn', '제목', '결론', '할 일')
     assert sent[0][0] == '#무신사머니' and '*제목*' in sent[0][1] and '👉 할 일' in sent[0][1]
+
+
+def test_gift_click_alert_becomes_limit(tmp_path: Path):
+    """선물하기 뒤 무신사 경고창(앱이 `page dialog:` 줄로 알려 줌)이 구매수량 문구면 구매수량 초과(결제 전)."""
+    import pytest
+
+    class _Res:
+        def __init__(self, text: str) -> None:
+            self.result = text
+
+    class Bridge:
+        def call(self, name: str, **kw: Any) -> _Res:
+            return _Res(
+                'page dialog: "최대 구매수량을 초과하여 구매하실 수 없습니다."\n'
+                '{"ok": false, "tab": "t1", "why": "선물하기 뒤 주문서로 안 넘어감", "fresh": []}'
+            )
+
+    run = buy._new_run('checkout')
+    rn = buy.Runner(
+        Bridge(),
+        'checkout',
+        'link',
+        1,
+        Note(),
+        tmp_path / 's.json',
+        run,  # type: ignore[arg-type]
+        voucher=buy.voucher_for(70_000),
+        profile='buy-2',
+    )
+    with pytest.raises(buy.LimitReached):
+        rn.open_checkout()
+    assert rn.summary['gift_dialogs'] == ['최대 구매수량을 초과하여 구매하실 수 없습니다.']
