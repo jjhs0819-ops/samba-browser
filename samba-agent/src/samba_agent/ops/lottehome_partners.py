@@ -126,6 +126,13 @@ def expired_alert(page: str) -> bool:
     return any(v and len(v) > 8 and EXPIRED_RE.search(v) for _, v in textboxes(page))
 
 
+def error_popup(page: str) -> bool:
+    """오류 알림창이 떠 있는가 — 알림창 글(단계 표시 '오류')이 화면 글 맨 끝에 붙는다(12-11 실측 '… 확인 오류')."""
+    i = page.find('PAGE TEXT')
+    tail = page[i:].rstrip()[-40:] if i >= 0 else page.rstrip()[-40:]
+    return bool(re.search(r'확인\s*오류(\s*확인\s*(오류|경고))*$', tail))
+
+
 def alert_text(page: str) -> str:
     """떠 있는 알림창 글(긴 입력칸 값 중 문장인 것). 없으면 빈 글."""
     return next(
@@ -149,6 +156,16 @@ def code_box(page: str, email_id: int) -> int | None:
         if i > email_id and v == '':
             return i
     return None
+
+
+def extend_notice(today: dt.date) -> str:
+    """발송약정연장 창 '요청 상세사유'에 무조건 넣는 고객 안내문(사장님 지정 12-11) — 고객에게 알림톡으로 간다."""
+    end = today + dt.timedelta(days=7)
+    return (
+        f'예상 배송 일정은 {today.month}월 {today.day}일~{end.month}월 {end.day}일 입니다. '
+        '불편을 드려 죄송합니다. 최대한 빠르게 배송이 될 수 있도록 노력하겠습니다. '
+        '조금만 더 기다려주시면 감사하겠습니다.'
+    )
 
 
 # ---------- 브릿지 ----------
@@ -507,6 +524,19 @@ def touch(lh: Tool, n: int) -> tuple[str, bool]:
     # 통신을 한 뒤라 세션이 끝났으면 만료 알림이 뜨거나(확인 전) 화면이 로그인 화면으로 돌아가 있다(확인 뒤·새로고침)
     # — 로그인 표시만 보고 ok 라고 하면 안 된다(12-10 시험: 쿠키를 지우자 조회 뒤 로그인 화면으로 돌아갔다)
     time.sleep(3)
+    page = _res(lh('get_page'))
+    # 세션 만료 알림은 '오류' 알림창으로 뜨고 글은 요소 목록에 안 잡힌다(12-11 실측: 메뉴가 펼쳐져 목록이 잘림).
+    # 화면 글 끝이 '확인 오류' 면 알림의 [확인]을 눌러 닫는다 — 만료였다면 롯데 화면이 로그인 화면으로 돌아간다
+    for _ in range(3):
+        if not error_popup(page):
+            break
+        ok_id = clickable_id(_res(lh('find_elements', query='확인')), '확인')
+        if ok_id is None:
+            break
+        lh('click', id=ok_id, label='오류 알림 확인')
+        time.sleep(4)
+        page = _res(lh('get_page'))
+    time.sleep(4)
     page = _res(lh('get_page'))
     expired = (
         expired_alert(page)

@@ -24,7 +24,8 @@ export const lhExtendInputSchema = {
   days: z.number().int().min(1).max(14).optional(),
   dry_run: z.boolean().optional(),
   caus: z.enum(['01', '02', '03', '04', '05']).optional(),
-  dtl: z.string().min(1).max(200),
+  // 상세사유는 스크립트가 사장님 지정 고정 문구로 넣는다(12-11) — 이 값은 쓰지 않는다
+  dtl: z.string().max(200).optional(),
   rqsr_nm: z.string().min(1).max(20),
   rqsr_cell: z.string().regex(/^0\d{1,2}-?\d{3,4}-?\d{4}$/)
 }
@@ -35,7 +36,7 @@ export interface LhExtendArgs {
   days?: number
   dry_run?: boolean
   caus?: '01' | '02' | '03' | '04' | '05'
-  dtl: string
+  dtl?: string
   rqsr_nm: string
   rqsr_cell: string
 }
@@ -65,6 +66,10 @@ export const LH_EXTEND_FN = `async function lhExtend(cfg) {
   const ymd = (d) => d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0')
   const today = new Date()
   const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x }
+  // 고객 안내문(상세사유) — 사장님 지정 문구(12-11), 무조건 이 글로 넣는다(cfg.dtl 은 쓰지 않는다)
+  const md = (d) => (d.getMonth() + 1) + '월 ' + d.getDate() + '일'
+  const notice = '예상 배송 일정은 ' + md(today) + '~' + md(addDays(today, 7)) +
+    ' 입니다. 불편을 드려 죄송합니다. 최대한 빠르게 배송이 될 수 있도록 노력하겠습니다. 조금만 더 기다려주시면 감사하겠습니다.'
 
   // 앱이 하듯 세션 쿠키를 Parameters 로 실어 보낸다
   const ck = Object.fromEntries(document.cookie.split('; ').filter(Boolean).map((s) => {
@@ -156,7 +161,7 @@ export const LH_EXTEND_FN = `async function lhExtend(cfg) {
       const cols = Object.keys(row)
       const cur = Object.assign({}, row, {
         CHK: '1', REQ_SCT_CD: '10', REQ_CAUS_CD: cfg.caus || '01', REQ_SND_CONTR_DT: out.reqDate,
-        CUST_GD_YN: 'Y', REQ_DTL_CAUS: cfg.dtl, RQSR_NM: cfg.rqsrNm, RQSR_CELL_NO: cfg.rqsrCell,
+        CUST_GD_YN: 'Y', REQ_DTL_CAUS: notice, RQSR_NM: cfg.rqsrNm, RQSR_CELL_NO: cfg.rqsrCell,
       })
       const res = await post('/nexa/delivery/registDlvWthdReq.lotte',
         boHeader('') + dataset('ds_param', cols, [{ type: 'update', cur, org: row }]), { inv_no: '' })
@@ -184,7 +189,6 @@ export function buildLhExtendScript(args: LhExtendArgs): string {
     days: args.days ?? 7,
     dryRun: isLhDryRun(args),
     caus: args.caus ?? '01',
-    dtl: args.dtl,
     rqsrNm: args.rqsr_nm,
     rqsrCell: args.rqsr_cell
   }
