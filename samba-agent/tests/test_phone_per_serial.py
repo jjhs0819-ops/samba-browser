@@ -131,7 +131,7 @@ def test_fill_phone_option_sets_env(monkeypatch):
     # setenv 로 먼저 기록해 둬야 main 이 바꾼 값을 시험 끝에 되돌린다(다른 시험으로 새지 않게)
     monkeypatch.setenv('SAMBA_PAY_PHONE', sga.DEFAULT_PHONE)
     # 모르는 계정으로 바로 끝나게 해서 폰 옵션이 환경변수에 들어가는지만 본다
-    rc = fill.main(['--phone', OTHER, '--accounts', 'nobody', '--plan'])
+    rc = fill.main(['--phone', OTHER, '--target', 'nobody', '--plan'])
     assert rc == 2
     assert os.environ['SAMBA_PAY_PHONE'] == OTHER
 

@@ -51,6 +51,62 @@ PRODUCT_NAME = '무신사머니 7만원 상품권'
 # 구매 계정(삼바브라우저 프로필 이름). 우리 계정이 정해지면 SAMBA_MONEY_BUY_PROFILE 로 준다
 PROFILE = os.environ.get('SAMBA_MONEY_BUY_PROFILE', '').strip() or 'edelvise06'
 AMOUNT_KRW = 70_000
+
+
+@dataclass(frozen=True)
+class Voucher:
+    """무신사머니 상품권 한 종류 — 상품 번호·액면가."""
+
+    goods_no: str
+    amount: int
+
+    @property
+    def url(self) -> str:
+        return f'https://www.musinsa.com/products/{self.goods_no}'
+
+    @property
+    def name(self) -> str:
+        return f'무신사머니 {self.amount // 10_000}만원 상품권'
+
+
+# 무신사머니 상품권 9종류 — 큰 금액부터(사장님 2026-12-11: 큰 금액부터 돌아가며, 구매불가 창이 뜰 때까지).
+# 상품 번호는 무신사 검색 '무신사머니'(2026-12-11 실측 9건)
+VOUCHERS: tuple[Voucher, ...] = (
+    Voucher('4762773', 500_000),
+    Voucher('4762770', 300_000),
+    Voucher('4762767', 200_000),
+    Voucher('4762764', 100_000),
+    Voucher('4762611', 70_000),
+    Voucher('4762593', 50_000),
+    Voucher('4762552', 30_000),
+    Voucher('4762541', 20_000),
+    Voucher('4756090', 10_000),
+)
+DEFAULT_VOUCHER = next(v for v in VOUCHERS if v.amount == AMOUNT_KRW)
+
+
+def voucher_for(amount: int) -> Voucher:
+    """액면가 → 상품권 종류. 모르는 금액이면 ValueError."""
+    for v in VOUCHERS:
+        if v.amount == amount:
+            return v
+    raise ValueError(f'모르는 상품권 금액 {amount}')
+
+
+# 선물하기를 눌렀을 때 무신사가 띄우는 '더 살 수 없음' 창 — 정확한 문구는 첫 실기에서 확인한다(2026-12-11 미확인).
+# 상품 화면 안내는 '구매일로부터 30일간 1인당 최대 N개 구매 가능' 이라 그 말들을 넓게 잡는다
+LIMIT_RE = re.compile(
+    r'최대\s*구매\s*수량|구매\s*가능\s*수량|구매\s*수량[^.]{0,20}(초과|넘|제한)|구매\s*한도|'
+    r'(더\s*이상|이상)\s*구매(하실\s*수|할\s*수)\s*없|구매(하실\s*수|할\s*수|가)\s*없|구매가\s*불가|'
+    r'최대\s*\d+\s*개\s*까지'
+)
+
+
+def is_limit_message(text: str) -> bool:
+    """선물하기 뒤 뜬 창·화면 문구가 '구매수량 초과(더 살 수 없음)'인가."""
+    return bool(LIMIT_RE.search(re.sub(r'\s+', ' ', text or '')))
+
+
 # 전용 창 별칭(X-Samba-Window). 우리 삼바브라우저에는 창 별칭 기능(원작자 2026-10-14 7c0deeda)이 없어 기본값은 빈 값 =
 # 기본 창 + 전용 레인으로 돈다(레인 탭 목록에는 이 실행이 연 탭·팝업만 보여 닫기도 그것만 닫는다).
 # 앱에 창 기능을 옮긴 뒤에만 SAMBA_MONEY_WINDOW=money-topup 으로 켠다
@@ -87,6 +143,7 @@ R_PAID = '결제됨'
 R_NOT_PAID = '안됨'
 R_UNKNOWN = '확인불가'
 R_DRY_RUN = '시험(결제 안 함)'
+R_LIMIT = '구매수량 초과'  # 선물하기 뒤 무신사 '더 살 수 없음' 창 — 결제 전, 이 계정·이 종류는 다음 종류로
 
 # 로카페이에서 고를 카드(사장님 2026-11-30: 무신사머니는 스카이패스 카드). 앱이 공백 무시 부분 일치로 맞춘다
 DEFAULT_CARD = 'SKYPASS롯데 플래티넘 체크카드 5131'
@@ -167,20 +224,23 @@ class OrderForm:
     card_pay_on: bool | None = None
 
 
-def parse_order_form(url: str, tree: str, text: str) -> OrderForm:
+def parse_order_form(
+    url: str, tree: str, text: str, voucher: Voucher = DEFAULT_VOUCHER
+) -> OrderForm:
     """주문서 요소 목록(tree)·본문(text) → OrderForm."""
     f = OrderForm(url=url)
     flat = re.sub(r'\s+', ' ', text)
-    m = re.search(re.escape(PRODUCT_NAME) + r'\s*(?:[^\d원]{0,20}?)([\d,]{4,})\s*원', flat)
-    f.product_found = PRODUCT_NAME in flat
+    name = voucher.name
+    m = re.search(re.escape(name) + r'\s*(?:[^\d원]{0,20}?)([\d,]{4,})\s*원', flat)
+    f.product_found = name in flat
     f.amount = _won(m.group(1)) if m else None
-    q = re.search(re.escape(PRODUCT_NAME) + r'.{0,60}?(?:수량\s*:?\s*(\d+)|(\d+)\s*개)', flat)
+    q = re.search(re.escape(name) + r'.{0,60}?(?:수량\s*:?\s*(\d+)|(\d+)\s*개)', flat)
     if q:
         f.qty = int(q.group(1) or q.group(2))
         f.qty_basis = '주문서 수량 표시'
     b = re.search(r'button "([\d,]+)원 결제하기"', tree)
     f.pay_button_amount = _won(b.group(1)) if b else None
-    if f.qty is None and f.amount == AMOUNT_KRW and f.pay_button_amount == AMOUNT_KRW:
+    if f.qty is None and f.amount == voucher.amount and f.pay_button_amount == voucher.amount:
         # 주문서에 수량 칸이 없다 — 단가 = 결제 총액이면 1장
         f.qty = 1
         f.qty_basis = '수량 표시 없음 — 단가와 결제 총액이 같아 1장'
@@ -194,19 +254,22 @@ def parse_order_form(url: str, tree: str, text: str) -> OrderForm:
     return f
 
 
-def check_order_form(f: OrderForm, *, need_card: bool = True) -> list[str]:
+def check_order_form(
+    f: OrderForm, *, need_card: bool = True, voucher: Voucher = DEFAULT_VOUCHER
+) -> list[str]:
     """주문서 검증 — 하나라도 다르면 사유 목록(비었으면 통과)."""
     bad: list[str] = []
+    amount = voucher.amount
     if not f.url.startswith('https://www.musinsa.com/'):
         bad.append(f'주문서 주소가 무신사가 아님({f.url[:60]})')
     if not f.product_found:
-        bad.append(f'상품명 "{PRODUCT_NAME}" 없음')
-    if f.amount != AMOUNT_KRW:
-        bad.append(f'상품 금액 {f.amount} ≠ {AMOUNT_KRW}')
+        bad.append(f'상품명 "{voucher.name}" 없음')
+    if f.amount != amount:
+        bad.append(f'상품 금액 {f.amount} ≠ {amount}')
     if f.qty != 1:
         bad.append(f'수량 {f.qty} ≠ 1')
-    if f.pay_button_amount != AMOUNT_KRW:
-        bad.append(f'결제하기 버튼 금액 {f.pay_button_amount} ≠ {AMOUNT_KRW}')
+    if f.pay_button_amount != amount:
+        bad.append(f'결제하기 버튼 금액 {f.pay_button_amount} ≠ {amount}')
     if need_card:
         if f.card_pay_on is not True:
             bad.append('카드 결제가 선택되지 않음')
@@ -309,7 +372,9 @@ def pick_new_order(nos: Iterable[str], baseline: Iterable[str], since: datetime)
     return max(fresh)[1] if fresh else None
 
 
-def judge_paid(nos: list[str] | None, baseline: list[str] | None, since: datetime) -> tuple[str, str | None]:
+def judge_paid(
+    nos: list[str] | None, baseline: list[str] | None, since: datetime
+) -> tuple[str, str | None]:
     """결과를 모를 때 주문내역으로 판정 → (결제됨|안됨|확인불가, 주문번호)."""
     if nos is None:
         return R_UNKNOWN, None
@@ -360,10 +425,16 @@ def preflight(state: dict[str, Any], today: str, *, force: bool) -> str | None:
         last = pays[-1]
         if last.get('result') == R_UNKNOWN:
             return f'직전 실행({last.get("started_kst")})이 확인불가 — 주문내역을 사람이 확인한 뒤 --force'
-        if last.get('result') in (None, '') and last.get('step') in ('approving', 'paying', 'pin_done_retry'):
+        if last.get('result') in (None, '') and last.get('step') in (
+            'approving',
+            'paying',
+            'pin_done_retry',
+        ):
             return f'직전 실행({last.get("started_kst")})이 승인 단계에서 끝나지 않음 — 결제 여부 확인 뒤 --force'
     for r in pays:
-        if r.get('result') in (R_SUCCESS, R_PAID) and str(r.get('started_kst', '')).startswith(today):
+        if r.get('result') in (R_SUCCESS, R_PAID) and str(r.get('started_kst', '')).startswith(
+            today
+        ):
             return f'오늘({today}) 이미 결제 성공(주문 {r.get("order_no")}) — 다시 사려면 --force'
     return None
 
@@ -428,7 +499,12 @@ class Win32:
             u.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
             u.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
             u.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
-            u.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+            u.PostMessageW.argtypes = [
+                wintypes.HWND,
+                wintypes.UINT,
+                wintypes.WPARAM,
+                wintypes.LPARAM,
+            ]
 
     def _title(self, hwnd: int) -> str:
         n = self._u.GetWindowTextLengthW(hwnd)
@@ -524,7 +600,10 @@ class WindowGuard:
         if not self.created:
             return self.note or '닫지 않음'
         if self.hwnd is None:
-            return self.note + ' · 탭은 닫음, 창은 앱의 방치 창 청소기가 닫는다(마지막 호출 뒤 10~60분)'
+            return (
+                self.note
+                + ' · 탭은 닫음, 창은 앱의 방치 창 청소기가 닫는다(마지막 호출 뒤 10~60분)'
+            )
         h = self.hwnd
         info = self.win32.windows().get(h)
         if not info or info['pid'] != self.app_pid or not _is_app_title(info['title']):
@@ -576,7 +655,9 @@ def lane_tabs_to_close(guard: WindowGuard | NoWindowGuard) -> bool:
         return False
 
 
-def close_stale_window(guard: WindowGuard, name: str, bridge_factory: Callable[[str], BridgeClient]) -> str:
+def close_stale_window(
+    guard: WindowGuard, name: str, bridge_factory: Callable[[str], BridgeClient]
+) -> str:
     """남은 전용 창(money-topup* 별칭)을 닫는다. 레인 탭을 먼저 닫고, Win32 제목이 1개로 확정될 때만 WM_CLOSE."""
     if not isinstance(guard, WindowGuard):
         return '전용 창 기능 없음(기본 창·전용 레인) — 닫을 창 없음'
@@ -614,24 +695,35 @@ def close_stale_window(guard: WindowGuard, name: str, bridge_factory: Callable[[
 
 # ───────────────────────── 페이지 스크립트(run_js) ─────────────────────────
 
-_OPEN_JS = r'''
+_OPEN_JS = r"""
 const id = (String(await tabs.open({url:__URL__, profile:__PROFILE__})).match(/tab (\S+)/)||[])[1]
 if (!id) return JSON.stringify({ok:false, why:'탭 열기 실패'})
 await tabs.switch(id)
 try { await page.waitFor('선물하기', 12000) } catch(e) {}
 await sleep(800)
 const tr = String((await page.get({interactive:1})).tree||'')
-if (!/로그아웃/.test(tr)) return JSON.stringify({ok:false, tab:id, why:'로그인 안 됨(로그아웃 링크 없음)'})
+if (!/로그아웃/.test(tr)) return JSON.stringify({ok:false, tab:id, login:false, why:'로그인 안 됨(로그아웃 링크 없음)'})
 const b = tr.match(/^\[(\d+)\] button "선물하기 \(회원 전용\)"/m)
 if (!b) return JSON.stringify({ok:false, tab:id, why:'선물하기 (회원 전용) 버튼 없음'})
+// 누르기 전 화면 줄 — 누른 뒤 새로 생긴 줄(창·안내)만 돌려주려고(구매수량 초과 창 문구 확인용)
+const lines = async () => String((await page.get({})).tree||'').split('\n').map(l => l.trim()).filter(Boolean)
+const before = new Set(await lines())
 await page.click(parseInt(b[1]))
-for (let i = 0; i < 15; i++) { await sleep(1000); if (/\/order\/order-form/.test(String(await page.url()))) break }
+let moved = false
+for (let i = 0; i < 15; i++) { await sleep(1000); if (/\/order\/order-form/.test(String(await page.url()))) { moved = true; break } }
+if (!moved) {
+  let modal = ''
+  try { modal = String((await page.get({selector:'[role=dialog],[role=alertdialog],[class*=modal],[class*=Modal],[class*=popup],[class*=Popup],[class*=dialog],[class*=Dialog],[class*=toast],[class*=Toast],[class*=alert],[class*=Alert]'})).tree||'') } catch(e) {}
+  const fresh = (await lines()).filter(l => !before.has(l)).slice(0, 15)
+  return JSON.stringify({ok:false, tab:id, why:'선물하기 뒤 주문서로 안 넘어감', url:String(await page.url()),
+    modal: modal.replace(/\s+/g, ' ').slice(0, 400), fresh})
+}
 try { await page.waitFor('결제 수단', 8000) } catch(e) {}
 return JSON.stringify({ok:true, tab:id, url: String(await page.url())})
-'''
+"""
 
 # 주문서: (선택) 선물 방식 → 카드 결제 → 롯데카드 → 일시불 확인 → 필수 동의 체크. 개인정보 값은 비었는지만 돌려준다
-_FORM_JS = r'''
+_FORM_JS = r"""
 const TAB = __TAB__, WANT = __WANT__, RNAME = __RNAME__, RPHONE = __RPHONE__
 await tabs.switch(TAB)
 const T = async () => String((await page.get({interactive:1})).tree||'')
@@ -679,9 +771,9 @@ const text = (String((await page.get({})).tree||'').split('PAGE TEXT:')[1]||'').
 const i = text.indexOf('주문 상품')
 return JSON.stringify({ok:true, url:String(await page.url()), tree:lines.join('\n'),
   text: i >= 0 ? text.slice(i, i + 400) : '', agree: /결제에 동의합니다/.test(text), notes})
-'''
+"""
 
-_PAY_CLICK_JS = r'''
+_PAY_CLICK_JS = r"""
 await tabs.switch(__TAB__)
 const tr = String((await page.get({interactive:1})).tree||'')
 const b = tr.match(/^\[(\d+)\] button "([\d,]+)원 결제하기"/m)
@@ -691,10 +783,10 @@ if (amt !== __AMOUNT__) return JSON.stringify({ok:false, why:'결제하기 버�
 await page.click(parseInt(b[1]))
 await sleep(1500)
 return JSON.stringify({ok:true, amount:amt})
-'''
+"""
 
 # 전용 창(레인)의 팝업을 전부 읽는다 — 주소·제목·본문 앞부분. 끝나면 주문서 탭으로 돌아온다
-_POPUPS_JS = r'''
+_POPUPS_JS = r"""
 const TAB = __TAB__
 const L = await tabs.list()
 const out = []
@@ -707,19 +799,19 @@ try { await tabs.switch(TAB) } catch(e) {}
 const tx = (String((await page.get({})).tree||'').split('PAGE TEXT:')[1]||'').replace(/\s+/g, ' ')
 const warn = (tx.match(/[^.!?]{0,40}(입력|선택|동의|확인)해\s*주세요[^.!?]{0,20}/g) || []).slice(0, 3)
 return JSON.stringify({popups:out, url:String(await page.url()), warn})
-'''
+"""
 
 # 주문 완료 확인 — 주문서 탭 주소·본문에서 주문번호와 금액
-_DONE_CHECK_JS = r'''
+_DONE_CHECK_JS = r"""
 try { await tabs.switch(__TAB__) } catch(e) { return JSON.stringify({gone:true}) }
 const url = String(await page.url())
 const tx = (String((await page.get({})).tree||'').split('PAGE TEXT:')[1]||'').replace(/\s+/g, ' ')
 const no = (url.match(/(20\d{16})/) || tx.match(/주문\s*번호\s*:?\s*(20\d{16})/) || [])[1] || null
 const done = /\/order\/(result|complete)/.test(url) || /주문(이)? ?완료|선물을 보냈어요|결제가 완료/.test(tx)
-return JSON.stringify({url, done, no, amount70: /70,000\s*원/.test(tx)})
-'''
+return JSON.stringify({url, done, no, amountSeen: tx.includes(__AMOUNT_TEXT__)})
+"""
 
-_VOUCHER_LIST_JS = r'''
+_VOUCHER_LIST_JS = r"""
 const id = (String(await tabs.open({url:__URL__, profile:__PROFILE__})).match(/tab (\S+)/)||[])[1]
 if (!id) return JSON.stringify({ok:false})
 await tabs.switch(id)
@@ -730,7 +822,7 @@ const body = String((await page.get({})).tree||'')
 const nos = [...new Set([...t.matchAll(/order-detail\/(20\d{16})/g)].map(m => m[1]))]
 await tabs.close(id)
 return JSON.stringify({ok: /로그아웃/.test(body), nos})
-'''
+"""
 
 
 def _js(template: str, **values: object) -> str:
@@ -799,6 +891,14 @@ class Abort(Exception):
     """이 실행을 멈출 사유(결제 전)."""
 
 
+class LimitReached(Abort):
+    """선물하기를 눌렀더니 '구매수량 초과' 창 — 결제 전. 이 계정으로 이 종류는 더 못 산다."""
+
+
+class NotSignedIn(Abort):
+    """구매 계정 프로필이 로그인돼 있지 않음 — 결제 전."""
+
+
 def is_dry_run_reply(reply: str) -> bool:
     """phone_approve_payment 의 시험 입력 응답('refused: dry-run (typed N digits then cancelled)')인가."""
     return bool(re.match(r'^\s*refused:\s*dry-run\b', reply, re.IGNORECASE))
@@ -847,14 +947,22 @@ class PhoneLocks:
 
     def _acquire_shared(self) -> bool:
         try:
-            return bool(self.shared.acquire(
-                self.serial, self.owner, minutes=LOCK_MINUTES, wait=LOCK_WAIT_S, note=self.note,
-                priority=self.priority,
-            ))
+            return bool(
+                self.shared.acquire(
+                    self.serial,
+                    self.owner,
+                    minutes=LOCK_MINUTES,
+                    wait=LOCK_WAIT_S,
+                    note=self.note,
+                    priority=self.priority,
+                )
+            )
         except TypeError:  # 관제탑 이전 판 공용 잠금(priority 인자 없음)
-            return bool(self.shared.acquire(
-                self.serial, self.owner, minutes=LOCK_MINUTES, wait=LOCK_WAIT_S, note=self.note
-            ))
+            return bool(
+                self.shared.acquire(
+                    self.serial, self.owner, minutes=LOCK_MINUTES, wait=LOCK_WAIT_S, note=self.note
+                )
+            )
 
     @contextlib.contextmanager
     def hold(self) -> Iterator[None]:
@@ -864,7 +972,9 @@ class PhoneLocks:
         with level(self.priority, self.note) if callable(level) else contextlib.nullcontext():
             got_harness = self.harness.acquire(timeout=LOCK_WAIT_S)
         if not got_harness:
-            raise Abort(f'폰 {self.serial} 잠금(phone.lock·관제탑 열쇠)을 10분 안에 못 잡음 — {self._skip_word()}')
+            raise Abort(
+                f'폰 {self.serial} 잠금(phone.lock·관제탑 열쇠)을 10분 안에 못 잡음 — {self._skip_word()}'
+            )
         shared_held = False
         try:
             lease = getattr(self.harness, '_lease_owner', None)
@@ -874,7 +984,9 @@ class PhoneLocks:
             else:
                 # 열쇠 없이 파일 잠금만 잡혔다 — 파일 잠금을 쥔 채 공용 잠금을 뒤이어 잡는다(순서 유지)
                 if not self._acquire_shared():
-                    raise Abort(f'폰 {self.serial} 공용 잠금을 10분 안에 못 잡음 — {self._skip_word()}')
+                    raise Abort(
+                        f'폰 {self.serial} 공용 잠금을 10분 안에 못 잡음 — {self._skip_word()}'
+                    )
                 shared_held = True
                 self._lease = self.owner
             yield
@@ -943,6 +1055,9 @@ class Runner:
     stop_lcac: Callable[[], str] | None = None
     # [결제 완료] 재시도 간격 대기(테스트에서 바꾼다)
     sleep: Callable[[float], None] = time.sleep
+    # 구매 계정(삼바브라우저 프로필 = 키마스터 라벨)·살 상품권 종류
+    profile: str = PROFILE
+    voucher: Voucher = DEFAULT_VOUCHER
 
     def save(self, **kw: object) -> None:
         self.run.update(kw)
@@ -978,19 +1093,43 @@ class Runner:
 
     # ─ 2. 주문서 ─
     def open_checkout(self) -> OrderForm:
-        r = self.js(_js(_OPEN_JS, URL=PRODUCT_URL, PROFILE=PROFILE))
+        r = self.js(_js(_OPEN_JS, URL=self.voucher.url, PROFILE=self.profile))
         self.tab = r.get('tab') or self.tab
         if not r.get('ok'):
-            raise Abort(f'상품 페이지: {r.get("why") or "알 수 없음"}')
+            if r.get('login') is False:
+                raise NotSignedIn(f'{self.profile} 로그인 안 됨 — 상품 페이지에 로그아웃 링크 없음')
+            seen = ' / '.join([str(r.get('modal') or '')] + [str(x) for x in r.get('fresh') or []])
+            if seen.strip(' /'):
+                # 창 문구는 첫 실기에서 확인한다 — 요약에 남긴다(개인정보 없는 화면 안내)
+                self.summary['after_gift_click'] = mask_text(seen)[:400]
+            if is_limit_message(seen):
+                raise LimitReached(
+                    f'{self.voucher.name}: 구매수량 초과 창 — {mask_text(seen)[:120]}'
+                )
+            raise Abort(
+                f'상품 페이지: {r.get("why") or "알 수 없음"}'
+                + (f' · 화면: {mask_text(seen)[:120]}' if seen.strip(' /') else '')
+            )
         want = SEND_VIA[self.send_via] if self.send_via else None
         f = self.js(
-            _js(_FORM_JS, TAB=self.tab, WANT=want, RNAME=self.recipient_name, RPHONE=self.recipient_phone)
+            _js(
+                _FORM_JS,
+                TAB=self.tab,
+                WANT=want,
+                RNAME=self.recipient_name,
+                RPHONE=self.recipient_phone,
+            )
         )
         if not f.get('ok'):
             if f.get('seen'):
                 self.summary['form_seen'] = f.get('seen')
             raise Abort(f'주문서: {f.get("why") or "알 수 없음"}')
-        form = parse_order_form(str(f.get('url') or ''), str(f.get('tree') or ''), str(f.get('text') or ''))
+        form = parse_order_form(
+            str(f.get('url') or ''),
+            str(f.get('tree') or ''),
+            str(f.get('text') or ''),
+            self.voucher,
+        )
         self.summary.update(
             send_via=form.send_via,
             send_via_label=SEND_VIA.get(form.send_via or '', None),
@@ -1004,7 +1143,7 @@ class Runner:
             agree_text=bool(f.get('agree')),
             agree_clicked=f.get('notes') or [],
         )
-        bad = check_order_form(form)
+        bad = check_order_form(form, voucher=self.voucher)
         if bad:
             raise Abort('주문서 검증 실패: ' + '; '.join(bad))
         if self.send_via and form.send_via != self.send_via:
@@ -1016,7 +1155,7 @@ class Runner:
 
     # ─ 3. 결제하기 → 팝업 분류 ─
     def click_pay_and_classify(self) -> tuple[str, list[dict[str, Any]], list[str]]:
-        r = self.js(_js(_PAY_CLICK_JS, TAB=self.tab, AMOUNT=AMOUNT_KRW))
+        r = self.js(_js(_PAY_CLICK_JS, TAB=self.tab, AMOUNT=self.voucher.amount))
         if not r.get('ok'):
             raise Abort(f'결제하기: {r.get("why")}')
         deadline = time.monotonic() + POPUP_WAIT_S
@@ -1054,7 +1193,10 @@ class Runner:
             kind, popups, warn = self.click_pay_and_classify()
             self.summary['popup_kind'] = kind
             self.summary['popups'] = [
-                {'host': re.sub(r'^https?://([^/]+).*$', r'\1', str(p.get('url') or '')), 'title': str(p.get('title') or '')[:40]}
+                {
+                    'host': re.sub(r'^https?://([^/]+).*$', r'\1', str(p.get('url') or '')),
+                    'title': str(p.get('title') or '')[:40],
+                }
                 for p in popups
             ]
             action = decide_after_popup(kind, attempt, self.max_retries)
@@ -1062,7 +1204,9 @@ class Runner:
                 hecto += 1
                 self.save(hecto=hecto)
                 self.summary['hecto'] = hecto
-                self.notify.post(f'헥토 결제창 {hecto}회(시도 {attempt}/{self.max_retries}) — 창 닫고 다시')
+                self.notify.post(
+                    f'헥토 결제창 {hecto}회(시도 {attempt}/{self.max_retries}) — 창 닫고 다시'
+                )
             if action == 'proceed':
                 return 'lottecard'
             # 롯데카드 경로가 아니면 결제창을 모두 닫는다(카드 승인 전이라 결제 안 됨)
@@ -1073,7 +1217,11 @@ class Runner:
                 continue
             if action == 'give_up':
                 return 'hecto_only'
-            why = '팝업 없음' if kind == 'none' else f'모르는 결제창({", ".join(p["host"] for p in self.summary["popups"])})'
+            why = (
+                '팝업 없음'
+                if kind == 'none'
+                else f'모르는 결제창({", ".join(p["host"] for p in self.summary["popups"])})'
+            )
             if warn:
                 why += ' · 화면 안내: ' + mask_text(' / '.join(warn))[:120]
             raise Abort(why)
@@ -1082,7 +1230,7 @@ class Runner:
     # ─ 결과 모를 때 ─
     def read_voucher_orders(self) -> list[str] | None:
         try:
-            r = self.js(_js(_VOUCHER_LIST_JS, URL=VOUCHER_LIST_URL, PROFILE=PROFILE))
+            r = self.js(_js(_VOUCHER_LIST_JS, URL=VOUCHER_LIST_URL, PROFILE=self.profile))
         except BridgeError:
             return None
         if not r.get('ok'):
@@ -1093,7 +1241,9 @@ class Runner:
         end = time.monotonic() + seconds
         while True:
             try:
-                d = self.js(_js(_DONE_CHECK_JS, TAB=self.tab))
+                d = self.js(
+                    _js(_DONE_CHECK_JS, TAB=self.tab, AMOUNT_TEXT=f'{self.voucher.amount:,}원')
+                )
             except BridgeError:
                 d = {}
             if d.get('done'):
@@ -1107,7 +1257,9 @@ class Runner:
         # 사유도 요약에 남긴다(채우기가 실패 사유를 슬랙·최종 JSON 에 옮긴다)
         self.summary.update(order_no=no, history_check=verdict, reason=why)
         self.save(result=verdict, order_no=no, reason=why, step='done')
-        self.notify.post(f'결과 확인({why}) — 상품권 주문내역 판정: {verdict}{f" 주문 {no}" if no else ""}')
+        self.notify.post(
+            f'결과 확인({why}) — 상품권 주문내역 판정: {verdict}{f" 주문 {no}" if no else ""}'
+        )
         return verdict
 
     # ─ 4. 롯데카드 승인(pay 단계만) ─
@@ -1147,7 +1299,7 @@ class Runner:
         )
         args: dict[str, Any] = {
             'provider': 'lottecard',
-            'amountKrw': AMOUNT_KRW,
+            'amountKrw': self.voucher.amount,
             'merchant': '무신사',
             'methodLabel': '카드 결제/롯데카드(로카페이)',
             'code': code,
@@ -1197,10 +1349,14 @@ class Runner:
         if dry and is_dry_run_reply(approved):
             return self.finish_dry_run(baseline, since)
         low = approved.lower()
-        refused = low.startswith(('refused', 'error')) or any(k in approved for k in DECLINED_MARKERS)
+        refused = low.startswith(('refused', 'error')) or any(
+            k in approved for k in DECLINED_MARKERS
+        )
         if dry and refused:
             # 시험 입력은 비밀번호를 끝까지 누르지 않는다 — 사람 입력 대기(숫자코드 슬랙)로 가지 않고 그대로 중단
-            raise Abort(f'시험 입력 중 폰 승인 거절({mask_text(approved[:60]).replace(code, "<code>")}) — 결제 안 함')
+            raise Abort(
+                f'시험 입력 중 폰 승인 거절({mask_text(approved[:60]).replace(code, "<code>")}) — 결제 안 함'
+            )
         if not refused:
             with contextlib.suppress(BridgeError):
                 self.bridge.call('run_js', code=_LOTTECARD_DONE_JS)
@@ -1224,7 +1380,9 @@ class Runner:
             return self.success(done)
         return self.finish_by_history(baseline, since, '폰 승인 실패 후 사람 입력 시간 만료')
 
-    def press_done_after_pin(self, baseline: list[str] | None, since: datetime, approved: str) -> str:
+    def press_done_after_pin(
+        self, baseline: list[str] | None, since: datetime, approved: str
+    ) -> str:
         """비밀번호 입력 뒤 폰이 거절로 돌아왔을 때 — PC 롯데카드 창 [결제 완료]를 8초 간격 최대 6번 누르며 완료를 본다.
 
         완료 화면이 뜨면 성공(주문번호는 success 가 확인). 끝까지 안 뜨면 주문내역 판정으로 끝낸다(재결제 금지).
@@ -1260,26 +1418,36 @@ class Runner:
         self.summary['history_check'] = verdict
         if verdict == R_PAID:
             self.summary['order_no'] = no
-            self.save(result=R_PAID, order_no=no, reason='시험 입력인데 주문내역에 새 결제', step='done')
+            self.save(
+                result=R_PAID, order_no=no, reason='시험 입력인데 주문내역에 새 결제', step='done'
+            )
             self.notify.post(f'⚠️ 시험 입력이었는데 주문내역에 새 결제 — 주문 {no} 확인 필요')
             return R_PAID
-        self.save(result=R_DRY_RUN, reason=f'시험 입력 {self.dry_run_digits}자리 후 취소', step='done')
-        self.notify.post(f'시험 끝(결제 안 함) — 비밀번호 {self.dry_run_digits}자리 입력 후 취소 · 주문내역 {verdict}')
+        self.save(
+            result=R_DRY_RUN, reason=f'시험 입력 {self.dry_run_digits}자리 후 취소', step='done'
+        )
+        self.notify.post(
+            f'시험 끝(결제 안 함) — 비밀번호 {self.dry_run_digits}자리 입력 후 취소 · 주문내역 {verdict}'
+        )
         return R_DRY_RUN
 
     def success(self, done: dict[str, Any]) -> str:
         no = done.get('no')
         if not no:
             # 완료 화면에서 주문번호를 못 읽었으면 주문내역으로만 판정한다(화면 문구만으로 결제됨이라 하지 않는다)
-            verdict, no = judge_paid(self.read_voucher_orders(), self.run.get('baseline'), self.run_since())
+            verdict, no = judge_paid(
+                self.read_voucher_orders(), self.run.get('baseline'), self.run_since()
+            )
             if verdict != R_PAID:
                 return self.finish_by_history(
                     self.run.get('baseline'), self.run_since(), '완료 화면 번호 없음'
                 )
-        self.summary.update(order_no=no, amount_seen=bool(done.get('amount70')))
+        self.summary.update(order_no=no, amount_seen=bool(done.get('amountSeen')))
         result = R_SUCCESS
         self.save(result=result, order_no=no, step='done')
-        self.notify.post(f'완료 ✅ 주문 {no or "번호 확인 못 함"} · 70,000원')
+        self.notify.post(
+            f'완료 ✅ 주문 {no or "번호 확인 못 함"} · {self.voucher.amount:,}원 · {self.profile}'
+        )
         return result
 
     def run_since(self) -> datetime:
@@ -1301,18 +1469,34 @@ def _new_run(stage: str) -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description='무신사머니 7만원 상품권 1장 — edelvise06·롯데카드 로카페이')
+    ap = argparse.ArgumentParser(
+        description='무신사머니 상품권 1장 — 구매 계정 프로필·롯데카드 로카페이'
+    )
     ap.add_argument('--stage', required=True, choices=('checkout', 'popup', 'pay'))
+    ap.add_argument(
+        '--amount',
+        type=int,
+        default=AMOUNT_KRW,
+        choices=tuple(v.amount for v in VOUCHERS),
+        help='상품권 액면가(원)',
+    )
+    ap.add_argument(
+        '--profile', default=PROFILE, help='구매 계정(삼바브라우저 프로필 = 키마스터 라벨)'
+    )
     ap.add_argument('--send-via', choices=tuple(SEND_VIA), default=None)
     ap.add_argument(
-        '--recipient-name', default=None, help=f'받는 분 이름(세 방식 모두 필수, 없으면 환경변수 {ENV_RECIPIENT_NAME})'
+        '--recipient-name',
+        default=None,
+        help=f'받는 분 이름(세 방식 모두 필수, 없으면 환경변수 {ENV_RECIPIENT_NAME})',
     )
     ap.add_argument(
         '--recipient-phone',
         default=None,
         help=f'받는 분 휴대폰(연락처로 보내기만, 숫자만, 없으면 환경변수 {ENV_RECIPIENT_PHONE})',
     )
-    ap.add_argument('--card', default=DEFAULT_CARD, help='로카페이에서 고를 카드(이름·끝 4자리 일부)')
+    ap.add_argument(
+        '--card', default=DEFAULT_CARD, help='로카페이에서 고를 카드(이름·끝 4자리 일부)'
+    )
     ap.add_argument(
         '--vault-provider',
         choices=VAULT_PROVIDERS,
@@ -1327,12 +1511,18 @@ def main(argv: list[str] | None = None) -> int:
         help='시험: 결제 비밀번호를 N자리만 누르고 취소(결제 안 함)',
     )
     ap.add_argument(
-        '--no-phone-lock', action='store_true', help='pay 단계 폰 잠금을 잡지 않는다(테스트·바깥 잠금용)'
+        '--no-phone-lock',
+        action='store_true',
+        help='pay 단계 폰 잠금을 잡지 않는다(테스트·바깥 잠금용)',
     )
     ap.add_argument('--max-retries', type=int, default=DEFAULT_MAX_RETRIES)
     ap.add_argument('--force', action='store_true')
-    ap.add_argument('--slack', action=argparse.BooleanOptionalAction, default=None, help='기본: pay 만 켜짐')
-    ap.add_argument('--close-stale', default=None, help='남은 전용 창 별칭(money-topup-*)을 닫아 본다')
+    ap.add_argument(
+        '--slack', action=argparse.BooleanOptionalAction, default=None, help='기본: pay 만 켜짐'
+    )
+    ap.add_argument(
+        '--close-stale', default=None, help='남은 전용 창 별칭(money-topup-*)을 닫아 본다'
+    )
     ap.add_argument('--state', default=str(STATE_PATH))
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.WARNING, stream=sys.stderr)
@@ -1340,6 +1530,10 @@ def main(argv: list[str] | None = None) -> int:
     state_path = Path(a.state)
     run = _new_run(a.stage)
     run['send_via_opt'] = a.send_via
+    voucher = voucher_for(a.amount)
+    profile = (a.profile or PROFILE).strip()
+    run['amount'] = voucher.amount
+    run['profile'] = profile
     run['card'] = a.card
     run['vault_provider'] = a.vault_provider
     if a.dry_run_digits is not None:
@@ -1347,6 +1541,8 @@ def main(argv: list[str] | None = None) -> int:
     summary: dict[str, Any] = {
         'stage': a.stage,
         'run_id': run['run_id'],
+        'amount': voucher.amount,
+        'profile': profile,
         'card': a.card,
         'vault_provider': a.vault_provider,
     }
@@ -1377,11 +1573,17 @@ def main(argv: list[str] | None = None) -> int:
         state_path,
         run,
         summary=summary,
-        recipient_name=(a.recipient_name or os.environ.get(ENV_RECIPIENT_NAME) or '').strip() or None,
-        recipient_phone=re.sub(r'\D', '', a.recipient_phone or os.environ.get(ENV_RECIPIENT_PHONE) or '') or None,
+        recipient_name=(a.recipient_name or os.environ.get(ENV_RECIPIENT_NAME) or '').strip()
+        or None,
+        recipient_phone=re.sub(
+            r'\D', '', a.recipient_phone or os.environ.get(ENV_RECIPIENT_PHONE) or ''
+        )
+        or None,
         card=a.card.strip() or DEFAULT_CARD,
         vault_provider=a.vault_provider,
         dry_run_digits=a.dry_run_digits,
+        profile=profile,
+        voucher=voucher,
     )
     summary['recipient_given'] = {'name': bool(r.recipient_name), 'phone': bool(r.recipient_phone)}
     code = 1
@@ -1402,7 +1604,7 @@ def main(argv: list[str] | None = None) -> int:
             # 승인 직전(_pay_lottecard)에 디지로카 앱을 끈다 — 잠금을 쥔 뒤라 다른 폰 작업과 안 겹친다
             r.stop_lcac = force_stop_lcac
         guard.open()
-        notify.post(f'시작 — 단계 {a.stage}, {PROFILE}, 최대 {r.max_retries}회')
+        notify.post(f'시작 — 단계 {a.stage}, {profile}, {voucher.name}, 최대 {r.max_retries}회')
         if a.stage == 'checkout':
             r.save(attempts=1, step='checkout')
             r.open_checkout()
@@ -1430,9 +1632,17 @@ def main(argv: list[str] | None = None) -> int:
                 code = 0 if result in (R_SUCCESS, R_PAID, R_DRY_RUN) else 4
         if summary['result'] not in (R_SUCCESS, R_PAID, R_UNKNOWN, R_NOT_PAID, R_DRY_RUN):
             r.save(result=summary['result'], step='done')
+    except LimitReached as e:
+        # 구매수량 초과 — 결제 전. 채우기가 이 계정·이 종류를 건너뛰고 다음 종류로 간다
+        summary.update(result=R_LIMIT, reason=str(e), last_step=r.run.get('step'))
+        r.save(result=R_LIMIT, reason=str(e), step='done')
+        notify.post(f'구매수량 초과 — {e}')
+        code = 6
     except Abort as e:
         # 어느 단계에서 멈췄는지(save 가 step 을 'done' 으로 덮기 전에) — 채우기가 '승인 전 중단'을 가려낸다
         summary.update(result=R_ABORT, reason=str(e), last_step=r.run.get('step'))
+        if isinstance(e, NotSignedIn):
+            summary['signed_in'] = False
         r.save(result=R_ABORT, reason=str(e), step='done')
         notify.post(f'실패 — {e}')
         code = 2
@@ -1467,7 +1677,14 @@ def main(argv: list[str] | None = None) -> int:
                     def _headers(self) -> dict[str, str]:
                         return {**super()._headers(), 'X-Samba-Window': name}
 
-                return _Stale(base, token, allowed=TOOLS, lane=LANE, busy_retries=BUSY_TRIES - 1, busy_wait_s=1.0)
+                return _Stale(
+                    base,
+                    token,
+                    allowed=TOOLS,
+                    lane=LANE,
+                    busy_retries=BUSY_TRIES - 1,
+                    busy_wait_s=1.0,
+                )
 
             summary['stale_close'] = close_stale_window(guard, a.close_stale, factory)
         summary.update(

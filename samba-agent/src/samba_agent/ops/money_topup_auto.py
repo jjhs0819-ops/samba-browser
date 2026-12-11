@@ -82,7 +82,7 @@ def decide(mode: str, plan: dict[str, Any], threshold: int = THRESHOLD_KRW) -> t
     if not bals or any(v is None for v in bals.values()):
         return False, '잔액을 못 읽음'
     if total <= 0:
-        return False, '이미 200만원 가까이 있음(채울 장수 0)'
+        return False, '이미 200만원 가까이 있음(1만원권도 넘침)'
     if mode == M_NIGHTLY:
         return True, '밤 10시 정기 채우기'
     if mode == M_MANUAL:
@@ -249,7 +249,16 @@ class Auto:
             return {'result': '건너뜀', 'reason': why, 'balance': plan.get('balance')}
 
         bal_line = ', '.join(f'{a} {won(v)}' for a, v in (plan.get('balance') or {}).items())
-        count, amount = int(plan.get('total') or 0), int(plan.get('total') or 0) * 70_000
+        count = int(plan.get('total') or 0)
+        amount = int(plan.get('need') or 0)
+        today = time.strftime('%Y-%m-%d')
+        if self.mode == M_WATCH and state.get('exhausted_on') == today:
+            # 오늘 이미 구매 계정 모두 구매수량 초과 — 30분마다 다시 누르지 않는다(밤 10시 정기 실행이 다시 본다)
+            return {
+                'result': '건너뜀',
+                'reason': '오늘 구매 계정 모두 구매수량 초과',
+                'balance': plan.get('balance'),
+            }
         if self.dry:
             # 시험 실행은 텔레그램을 보내지 않는다(12-04 시험 때 '지금 채웁니다'가 실제로 나가 헷갈렸다)
             return {'result': '시험(결제 안 함)', 'reason': why, 'plan': plan}
@@ -257,7 +266,7 @@ class Auto:
             self.notify(
                 'warn',
                 '무신사머니 잔액 부족 — 지금 채웁니다',
-                f'{why}\n현재 {bal_line}\n200만원까지 {count}장({amount:,}원) 승인 없이 결제 시작',
+                f'{why}\n현재 {bal_line}\n200만원까지 {amount:,}원(예상 {count}장, 큰 금액권부터) 승인 없이 결제 시작',
                 '할 일 없음 — 끝나면 결과를 다시 보냅니다',
             )
 
@@ -290,11 +299,44 @@ class Auto:
         end = out.get('end_balance') or {}
         lines = '\n'.join(f'{a}: {won(start.get(a))} → {won(end.get(a))}' for a in start)
         paid = int(out.get('paid') or 0)
+        paid_won = int(out.get('paid_won') or 0)
+        if out.get('result') == '전부 막힘':
+            # 사람 일은 없다 — 다음 정기 실행 때 다시. 자동 결제를 막지 않는다
+            seen = out.get('limit_seen') or []
+            failed = out.get('login_failed') or {}
+            self.notify(
+                'warn',
+                '무신사머니: 구매 계정 모두 구매수량 초과',
+                f'{lines}\n결제 {paid}장({paid_won:,}원) · 구매 계정 '
+                + ', '.join(out.get('buyers') or [])
+                + ' 모두 살 수 있는 종류 없음'
+                + (
+                    '\n로그인 못 한 계정: ' + ', '.join(f'{k}({v})' for k, v in failed.items())
+                    if failed
+                    else ''
+                )
+                + (f'\n무신사 창 문구: {str(seen[0])[:120]}' if seen else '')
+                + ' · 방해금지 해제함',
+                '할 일 없음 — 내일 밤 10시에 다시 시도합니다'
+                if not failed
+                else '로그인 못 한 계정을 키마스터에서 확인해 주세요',
+            )
+            state.update(
+                exhausted_on=today,
+                last={
+                    'mode': self.mode,
+                    'result': '전부 막힘',
+                    'paid': paid,
+                    'at': time.strftime('%Y-%m-%d %H:%M'),
+                },
+            )
+            save_json(self.auto_state_path, state)
+            return out
         if out.get('result') == '완료':
             self.notify(
                 'ok',
                 '무신사머니 채우기 끝',
-                f'{lines}\n결제 {paid}장({paid * 70_000:,}원) · 방해금지 해제함',
+                f'{lines}\n결제 {paid}장({paid_won:,}원) · 방해금지 해제함',
                 '할 일 없음',
             )
             state.update(
@@ -326,8 +368,49 @@ class Auto:
         )
 
 
+SLACK_EMOJI = {'ok': '✅', 'warn': '⚠️', 'bad': '⛔'}
+ENV_SLACK_TOKEN = (
+    'SAMBA_MONEY_SLACK_TOKEN'  # 무신사머니 전용 슬랙 봇 토큰(사장님이 만든 새 봇, 2026-12-11)
+)
+ENV_SLACK_CHANNEL = 'SAMBA_MONEY_SLACK_CHANNEL'  # 그 봇을 초대한 새 채널 이름 또는 id
+
+
+def slack_card(token: str, channel: str, post: Callable[..., Any] | None = None) -> Notify:
+    """무신사머니 전용 슬랙 채널 카드 알림. 실패해도 채우기는 멈추지 않는다(False)."""
+
+    def send(level: str, title: str, conc: str, todo: str) -> bool:
+        text = f'{SLACK_EMOJI.get(level, "•")} *{title}*\n{conc}\n👉 {todo}'
+        try:
+            if post is not None:
+                r = post(token, channel, text)
+            else:
+                import httpx
+
+                r = httpx.post(
+                    'https://slack.com/api/chat.postMessage',
+                    headers={'Authorization': f'Bearer {token}'},
+                    json={'channel': channel, 'text': text},
+                    timeout=15,
+                ).json()
+            ok = bool(isinstance(r, dict) and r.get('ok'))
+            if not ok:
+                log.warning(
+                    '무신사머니 슬랙 알림 실패: %s', r.get('error') if isinstance(r, dict) else r
+                )
+            return ok
+        except Exception as e:  # noqa: BLE001
+            log.warning('무신사머니 슬랙 알림 오류: %s', type(e).__name__)
+            return False
+
+    return send
+
+
 def make_notify() -> Notify:
-    """텔레그램 카드 알림. 설정이 없으면 로그로만 남긴다."""
+    """무신사머니 전용 슬랙(설정돼 있으면) — 없으면 텔레그램 카드, 그것도 없으면 로그로만."""
+    token = os.environ.get(ENV_SLACK_TOKEN, '').strip()
+    channel = os.environ.get(ENV_SLACK_CHANNEL, '').strip()
+    if token and channel:
+        return slack_card(token, channel)
     try:
         from samba_agent.ops.telegram import TelegramNotifier
         from samba_agent.settings import load_settings
@@ -401,7 +484,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         out = auto.run()
     print(json.dumps(out, ensure_ascii=False, default=str))
-    return 0 if out.get('result') in ('완료', '건너뜀', '시험(결제 안 함)') else 4
+    return 0 if out.get('result') in ('완료', '건너뜀', '시험(결제 안 함)', '전부 막힘') else 4
 
 
 if __name__ == '__main__':

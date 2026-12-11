@@ -51,7 +51,9 @@ STATE_KEEP = 300
 
 # 등록 대상 계정 — 우리 계정이 정해지면 SAMBA_MONEY_ACCOUNTS(쉼표)로 준다. 없으면 원작자 값
 ACCOUNTS = tuple(
-    a.strip() for a in (os.environ.get('SAMBA_MONEY_ACCOUNTS') or 'edelvise06,cannonfort').split(',') if a.strip()
+    a.strip()
+    for a in (os.environ.get('SAMBA_MONEY_ACCOUNTS') or 'edelvise06,cannonfort').split(',')
+    if a.strip()
 )
 AMOUNT_KRW = buy.AMOUNT_KRW
 CHANNEL = '무신사스토어'
@@ -60,7 +62,10 @@ MYPAGE_URL = 'https://www.musinsa.com/mypage'
 ORDER_DETAIL_URL = 'https://www.musinsa.com/order/order-detail/{no}'
 ORDER_VIEW_URL = 'https://www.musinsa.com/order-service/my/order/get_order_view/{no}'
 BUYER = buy.PROFILE  # 상품권은 항상 edelvise06 가 산다 — 주문 상세·링크는 이 프로필로 읽는다
-TOOLS = ('run_js', 'list_tabs', 'close_tab', 'fetch_url')
+TOOLS = ('run_js', 'list_tabs', 'close_tab', 'fetch_url', 'login')
+# 구매 계정 로그인 확인 — 무신사 첫 화면을 그 프로필로 열고 앱 login 도구(키마스터 같은 라벨 계정)로 로그인한다
+LOGIN_HOME_URL = 'https://www.musinsa.com/main/musinsa/recommend'
+LOGIN_SETTLE_S = 3.0
 
 # 선물 링크 — 무신사 게이트 주소(토큰 포함). 이 꼴이 아니면 쓰지 않는다
 GATE_PREFIX = 'https://www.musinsa.com/member/gate-payment/voucher/'
@@ -187,7 +192,11 @@ def parse_order_view(data: dict[str, Any], order_no: str) -> VoucherLink:
         raise RedeemError('주문 상세 응답에 orderList 없음(로그인·주문번호 확인)')
     if str(ol.get('orderNo') or '') != order_no:
         raise RedeemError('주문 상세 응답의 주문번호가 다름')
-    opts = [o for o in ol.get('orderOptionList') or [] if isinstance(o, dict) and o.get('isDigitalVoucher')]
+    opts = [
+        o
+        for o in ol.get('orderOptionList') or []
+        if isinstance(o, dict) and o.get('isDigitalVoucher')
+    ]
     if not opts:
         raise RedeemError('상품권 주문이 아님(isDigitalVoucher 없음)')
     o = opts[0]
@@ -652,11 +661,13 @@ class Registrar:
         return self.js(buy._js(_SUBMIT_JS, TAB=tab, NUM=normalize(number)))
 
     # ─ 링크로 보내기 ─
-    def voucher_link(self, order_no: str) -> VoucherLink:
+    def voucher_link(self, order_no: str, buyer: str = BUYER) -> VoucherLink:
         """구매 계정 프로필로 주문 상세를 열고 그 탭에서 주문 상세 API 를 받아 선물 링크를 꺼낸다. 탭은 닫는다."""
         if not ORDER_NO_RE.match(order_no):
             raise RedeemError(f'주문번호 꼴이 다름: {order_no}')
-        r = self.js(buy._js(_DETAIL_OPEN_JS, URL=ORDER_DETAIL_URL.format(no=order_no), PROFILE=BUYER))
+        r = self.js(
+            buy._js(_DETAIL_OPEN_JS, URL=ORDER_DETAIL_URL.format(no=order_no), PROFILE=buyer)
+        )
         tab = str(r.get('tab') or '')
         try:
             if not r.get('ok'):
@@ -672,15 +683,55 @@ class Registrar:
     def submit_link(self, link: VoucherLink, account: str) -> dict[str, Any]:
         return self.js(buy._js(_LINK_SUBMIT_JS, LINK=link.url, PROFILE=account))
 
-    def voucher_orders(self) -> list[str] | None:
+    def voucher_orders(self, buyer: str = BUYER) -> list[str] | None:
         """구매 계정의 상품권 주문내역 번호들(못 읽으면 None) — 결과 모름 재판정용."""
         try:
-            r = self.js(buy._js(buy._VOUCHER_LIST_JS, URL=buy.VOUCHER_LIST_URL, PROFILE=BUYER))
+            r = self.js(buy._js(buy._VOUCHER_LIST_JS, URL=buy.VOUCHER_LIST_URL, PROFILE=buyer))
         except BridgeError:
             return None
         if not r.get('ok'):
             return None
         return [str(n) for n in r.get('nos') or []]
+
+    def ensure_login(
+        self, profile: str, sleep: Callable[[float], None] = time.sleep
+    ) -> tuple[bool, str]:
+        """구매 계정 프로필이 무신사에 로그인돼 있는지 보고, 아니면 키마스터의 같은 라벨 계정으로 로그인한다.
+
+        비밀번호는 앱(키마스터)이 넣는다 — 이 코드는 다루지 않는다. 비밀번호 불일치·캡차는 다시 시도하지 않는다
+        (계정 잠김 방지). → (로그인됨, 한 줄 사유). 끝나면 이 레인 탭을 닫는다.
+        """
+        opened = self.js(
+            'const id=(String(await tabs.open({url:'
+            + json.dumps(LOGIN_HOME_URL)
+            + ',profile:'
+            + json.dumps(profile)
+            + '})).match(/tab (\\S+)/)||[])[1]\n'
+            'if (!id) return JSON.stringify({ok:false})\nawait tabs.switch(id)\n'
+            "try { await page.waitFor('무신사', 12000) } catch(e) {}\nawait sleep(1500)\n"
+            'return JSON.stringify({ok:true, tab:id})'
+        )
+        try:
+            if not opened.get('ok'):
+                return False, '첫 화면 탭 열기 실패'
+            out = ''
+            for i in range(3):
+                try:
+                    out = str(self.bridge.call('login', accountLabel=profile).result or '').strip()
+                except BridgeError as e:
+                    return False, f'login 도구 오류: {e.reason}'
+                if out.startswith('already signed in'):
+                    return True, '로그인돼 있음' if i == 0 else '로그인 완료'
+                if out.startswith('submitted'):
+                    sleep(LOGIN_SETTLE_S)
+                    continue
+                if out.startswith('fields not found') and i == 0:
+                    sleep(LOGIN_SETTLE_S)
+                    continue
+                break
+            return False, f'로그인 실패: {scrub(out)[:120]}'
+        finally:
+            self.close_all()
 
     def close_all(self) -> int:
         n = 0
@@ -815,6 +866,7 @@ def get_link(
     tries: int = LINK_TRIES,
     gap_s: float = LINK_GAP_S,
     sleep: Callable[[float], None] = time.sleep,
+    buyer: str = BUYER,
 ) -> VoucherLink:
     """선물 링크 — 결제 직후엔 아직 없을 수 있어 몇 번 다시 읽는다. 끝내 없으면 마지막 RedeemError."""
     last: Exception | None = None
@@ -822,7 +874,9 @@ def get_link(
         if i:
             sleep(gap_s)
         try:
-            return reg.voucher_link(order_no)
+            return (
+                reg.voucher_link(order_no, buyer) if buyer != BUYER else reg.voucher_link(order_no)
+            )
         except (RedeemError, BridgeError) as e:
             last = e
             log.warning('선물 링크 읽기 %d회 실패: %s', i + 1, scrub(str(e))[:120])
@@ -840,19 +894,28 @@ def redeem_link_once(
     notify: buy.Notifier | None = None,
     sleep: Callable[[float], None] = time.sleep,
     link_tries: int = LINK_TRIES,
+    buyer: str = BUYER,
+    amount: int = AMOUNT_KRW,
 ) -> RedeemResult:
-    """선물 링크 얻기 → 등록 전 잔액 → 링크를 대상 계정으로 열어 [등록하기] → 등록 후 잔액. +70,000 일 때만 성공."""
+    """선물 링크 얻기 → 등록 전 잔액 → 링크를 대상 계정으로 열어 [등록하기] → 등록 후 잔액. +액면가 일 때만 성공.
+
+    buyer: 상품권을 산 계정(주문 상세·링크를 그 프로필로 읽는다). 대상 계정(account)과 달라도 된다(링크로 넘긴다).
+    """
     if account not in ACCOUNTS:
         return RedeemResult(False, R_FAIL, f'모르는 계정 {account}')
     if order_no in orders_from_state(load_state(state_path)):
-        return RedeemResult(False, R_FAIL, f'주문 {order_no} 는 이미 등록을 눌러 봄 — 다시 하지 않음')
+        return RedeemResult(
+            False, R_FAIL, f'주문 {order_no} 는 이미 등록을 눌러 봄 — 다시 하지 않음'
+        )
     try:
-        link = get_link(reg, order_no, tries=link_tries, sleep=sleep)
+        link = get_link(reg, order_no, tries=link_tries, sleep=sleep, buyer=buyer)
     except RedeemError as e:
         return RedeemResult(False, R_FAIL, f'링크 얻기: {e}')
     if not link.share_enabled:
         return RedeemResult(
-            False, R_FAIL, f'링크 공유가 꺼진 주문(상태 {link.state_text or "?"}) — 이미 등록됐을 수 있음'
+            False,
+            R_FAIL,
+            f'링크 공유가 꺼진 주문(상태 {link.state_text or "?"}) — 이미 등록됐을 수 있음',
         )
     before = reg.balance(account)
     if before is None:
@@ -877,7 +940,7 @@ def redeem_link_once(
             before=before,
         )
     after = read_balance_after(reg, account, before, sleep)
-    ok, why = judge_balance(before, after)
+    ok, why = judge_balance(before, after, amount)
     msg = scrub(str(sub.get('msg') or ''))[:120]
     res = RedeemResult(
         ok,
@@ -892,6 +955,8 @@ def redeem_link_once(
         'at': buy.now_kst().isoformat(timespec='seconds'),
         'via': 'link',
         'account': account,
+        'buyer': buyer,
+        'amount': amount,
         'order_no': order_no,
         'submitted': True,
         'result': res.result,
@@ -955,7 +1020,9 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help='등록할 계정(redeem·redeem-link 필수, form 기본 edelvise06)',
     )
-    ap.add_argument('--order', default=None, help='링크로 보낸 상품권 주문번호(link·redeem-link 필수)')
+    ap.add_argument(
+        '--order', default=None, help='링크로 보낸 상품권 주문번호(link·redeem-link 필수)'
+    )
     ap.add_argument('--used', default='', help='이미 쓴 번호 끝 4자리(쉼표로)')
     ap.add_argument(
         '--wait-s', type=float, default=None, help='새 번호를 기다릴 초(redeem 기본 180, read 0)'

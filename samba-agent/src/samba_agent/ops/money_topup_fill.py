@@ -1,4 +1,10 @@
-"""무신사머니 두 계정(edelvise06 → cannonfort)을 200만원까지 7만원권으로 채운다.
+"""무신사머니 계정을 200만원까지 채운다.
+
+★2026-12-11 사장님 지시로 바뀜: 상품권 9종류를 큰 금액부터, 선물하기 뒤 '구매수량 초과' 창이 뜰 때까지 사고
+다음 종류로. 9종류가 다 막히면 다음 구매 계정(SAMBA_MONEY_BUYERS)으로. 산 것은 전부 대상 계정에 링크로 넣는다(RotatingFiller).
+아래는 예전(7만원권 1종류·Filler) 설명 — Filler 는 시험용으로만 남아 있다.
+
+예전: 무신사머니 두 계정(edelvise06 → cannonfort)을 200만원까지 7만원권으로 채운다.
 
 사장님 지시(2026-12-01). 실행: `bash tmp/mvb/py.sh -m samba_agent.ops.money_topup_fill [--plan] [--max-count N]`
 
@@ -230,7 +236,9 @@ def run_pay(force: bool, send_via: str) -> dict[str, Any]:
 class Filler:
     """장수 계산 → (결제 → 등록 → 잔액 확인) 반복. 미결제로 확인된 장은 건너뛰고, 결제된 장이 어긋나면 그 자리에서 멈춘다."""
 
-    reg: Any  # redeem.Registrar 같은 것: balance(account) / voucher_link / submit_link / close_all …
+    reg: (
+        Any  # redeem.Registrar 같은 것: balance(account) / voucher_link / submit_link / close_all …
+    )
     phone: Any  # contact 일 때만: redeem.PhoneSide 같은 것(read_all / wait_new). link 면 None
     notify: Any  # buy.Notifier 같은 것: post(text)
     accounts: list[str]
@@ -446,15 +454,315 @@ class Filler:
         }
 
 
+# ───────────────────────── 9종류 × 구매 계정 돌려 사기(사장님 2026-12-11) ─────────────────────────
+# 큰 금액권부터 산다. 선물하기 뒤 '구매수량 초과' 창이 뜨면 그 종류는 이 계정으로 끝 → 다음(작은) 종류.
+# 9종류가 다 막히면 다음 구매 계정으로 로그인해 똑같이. 산 상품권은 전부 대상 계정(buy-1)에 링크로 넣는다.
+# 대상 계정 잔액이 200만원을 넘지 않게: 남은 금액보다 큰 권은 건너뛴다.
+# 한도 판단은 오직 무신사 창으로 한다(30일 몇 장 같은 숫자를 세지 않는다 — 사장님 2026-12-11)
+
+R_DONE = '완료'
+R_STOPPED = '중단'
+R_EXHAUSTED = (
+    '전부 막힘'  # 구매 계정 모두 9종류가 구매수량 초과 — 사람 일은 없다, 다음 정기 실행 때 다시
+)
+DEFAULT_ROTATE_MAX = 60  # 한 번 실행 최대 결제 장수(1만원권만 남아도 200만원까지 채울 여유)
+ENV_BUYERS = 'SAMBA_MONEY_BUYERS'  # 구매 계정(프로필 = 키마스터 라벨) 쉼표, 순서대로
+
+
+def default_buyers() -> list[str]:
+    raw = os.environ.get(ENV_BUYERS, '').strip()
+    out = [x.strip() for x in raw.split(',') if x.strip()] if raw else [buy.PROFILE]
+    return list(dict.fromkeys(out))
+
+
+def greedy_plan(remaining: int, vouchers: tuple[buy.Voucher, ...] = buy.VOUCHERS) -> list[int]:
+    """한도를 모를 때의 예상 — 남은 금액을 큰 권부터 넘지 않게 채우는 액면가 목록(창이 뜨면 실제로는 달라진다)."""
+    out: list[int] = []
+    left = max(0, remaining)
+    for v in sorted(vouchers, key=lambda x: -x.amount):
+        while left >= v.amount:
+            out.append(v.amount)
+            left -= v.amount
+    return out
+
+
+def is_not_signed_in(ps: dict[str, Any]) -> bool:
+    return ps.get('signed_in') is False
+
+
+@dataclass
+class RotatingFiller:
+    """대상 계정 하나를 목표액까지 — 구매 계정 순서 × 상품권 큰 것부터, 구매수량 초과 창이 뜰 때까지."""
+
+    reg: Any  # balance(account) / ensure_login(profile) / voucher_orders(buyer) …
+    notify: Any
+    target: str
+    buyers: list[str]
+    pay: Callable[[bool, str, int], dict[str, Any]]  # (force, 구매 계정, 액면가) → pay 요약
+    max_count: int = DEFAULT_ROTATE_MAX
+    target_krw: int = TARGET_KRW
+    vouchers: tuple[buy.Voucher, ...] = buy.VOUCHERS
+    redeem_link_fn: Callable[..., redeem.RedeemResult] = redeem.redeem_link_once
+    # 확인불가 재판정: (pay 요약, 구매 계정) → (판정, 주문번호). None 이면 재판정 없이 멈춘다
+    rejudge: Callable[[dict[str, Any], str], tuple[str, str | None]] | None = None
+    force_first: bool = False
+    state_path: Path = redeem.STATE_PATH
+    progress_path: Path | None = PROGRESS_PATH
+    sleep: Callable[[float], None] = time.sleep
+    not_paid_rest_s: float = NOT_PAID_REST_S
+    unknown_recheck_s: float = UNKNOWN_RECHECK_S
+    max_fail_streak: int = MAX_FAIL_STREAK
+    start_bal: int | None = None
+    end_bal: int | None = None
+    orders: list[str] = field(default_factory=list)
+    bought: list[dict[str, Any]] = field(default_factory=list)
+    blocked: dict[str, list[int]] = field(default_factory=dict)  # 구매 계정 → 구매수량 초과 액면가
+    login_failed: dict[str, str] = field(default_factory=dict)
+    failures: list[dict[str, Any]] = field(default_factory=list)
+    limit_seen: list[str] = field(default_factory=list)  # 구매수량 초과 창 문구(첫 실기 확인용)
+    paid: int = 0
+    stopped: str | None = None
+    exhausted: bool = False
+
+    @property
+    def min_amount(self) -> int:
+        return min(v.amount for v in self.vouchers)
+
+    def stop(self, why: str) -> None:
+        self.stopped = why
+        self.notify.post(f'⛔ 채우기 중단 — {why}')
+
+    def _progress(
+        self, buyer: str, amount: int, order_no: str | None, result: str, **kw: Any
+    ) -> None:
+        append_progress(
+            self.progress_path,
+            {
+                'at': buy.now_kst().isoformat(timespec='seconds'),
+                'buyer': buyer,
+                'account': self.target,
+                'amount': amount,
+                'order_no': order_no,
+                'result': result,
+                'balance': self.end_bal,
+                **kw,
+            },
+        )
+
+    def _fail(self, ps: dict[str, Any], buyer: str, amount: int, kind: str) -> dict[str, Any]:
+        d = failure_detail(ps)
+        d.update(buyer=buyer, amount=amount, kind=kind, run_id=ps.get('run_id'))
+        self.failures.append(d)
+        self._progress(buyer, amount, ps.get('order_no'), kind, reason=failure_line(d)[:300])
+        return d
+
+    def _settle_unknown(
+        self, ps: dict[str, Any], buyer: str, amount: int
+    ) -> tuple[str, str | None]:
+        if self.rejudge is None:
+            return P_UNKNOWN, None
+        self.notify.post(
+            f'{buyer} {amount:,}원권 결제 확인불가 — {int(self.unknown_recheck_s)}초 뒤 상품권 주문내역으로 다시 판정'
+        )
+        self.sleep(self.unknown_recheck_s)
+        try:
+            verdict, no = self.rejudge(ps, buyer)
+        except Exception as e:  # noqa: BLE001 — 재판정 오류는 '모름'으로(멈춘다)
+            log.warning('재판정 오류: %s', type(e).__name__)
+            return P_UNKNOWN, None
+        if verdict == buy.R_PAID and no:
+            return P_PAID, str(no)
+        if verdict == buy.R_NOT_PAID:
+            return P_NOT_PAID, None
+        return P_UNKNOWN, None
+
+    def run(self) -> dict[str, Any]:
+        self.start_bal = self.reg.balance(self.target)
+        self.end_bal = self.start_bal
+        if self.start_bal is None:
+            self.stop(f'{self.target} 잔액을 못 읽음')
+            return self.summary()
+        bal = self.start_bal
+        need = self.target_krw - bal
+        guess = greedy_plan(need, self.vouchers)
+        self.notify.post(
+            f'채우기 시작 — {self.target} {bal:,}원 → 목표 {self.target_krw:,}원(남은 {max(0, need):,}원) · '
+            f'구매 계정 {", ".join(self.buyers)} · 큰 금액권부터, 구매수량 초과 창이 뜨면 다음 종류'
+            + (f' · 예상 {len(guess)}장' if guess else '')
+        )
+        if need < self.min_amount:
+            return self.summary()
+        confirmed_prev = False
+        streak = 0
+        for buyer in self.buyers:
+            if self.target_krw - bal < self.min_amount:
+                break
+            ok, why = self.reg.ensure_login(buyer)
+            if not ok:
+                self.login_failed[buyer] = why
+                self.notify.post(f'{buyer} 로그인 못 함 — {why} · 다음 구매 계정으로')
+                continue
+            self.blocked.setdefault(buyer, [])
+            relogged = False
+            for v in sorted(self.vouchers, key=lambda x: -x.amount):
+                while True:
+                    remaining = self.target_krw - bal
+                    if remaining < self.min_amount:
+                        return self.summary()
+                    if v.amount > remaining:
+                        break  # 이 권을 사면 목표를 넘는다 → 더 작은 권
+                    if self.paid >= self.max_count:
+                        self.stop(f'이번 실행 최대 {self.max_count}장에 닿음')
+                        return self.summary()
+                    ps = self.pay(confirmed_prev or self.force_first, buyer, v.amount)
+                    if ps.get('result') == buy.R_LIMIT:
+                        self.blocked[buyer].append(v.amount)
+                        seen = str(ps.get('after_gift_click') or ps.get('reason') or '')[:200]
+                        if seen and seen not in self.limit_seen:
+                            self.limit_seen.append(seen)
+                        self._progress(buyer, v.amount, None, buy.R_LIMIT, reason=seen)
+                        self.notify.post(f'{buyer} {v.amount:,}원권 구매수량 초과 → 다음 종류')
+                        break
+                    if is_not_signed_in(ps):
+                        if relogged:
+                            self.login_failed[buyer] = '결제 중 로그인 풀림(다시 로그인해도 안 됨)'
+                            self.notify.post(f'{buyer} 로그인이 다시 풀림 — 다음 구매 계정으로')
+                            break
+                        relogged = True
+                        ok, why = self.reg.ensure_login(buyer)
+                        if ok:
+                            continue
+                        self.login_failed[buyer] = why
+                        self.notify.post(f'{buyer} 다시 로그인 못 함 — {why} · 다음 구매 계정으로')
+                        break
+                    kind = classify_pay(ps)
+                    order_no = str(ps['order_no']) if kind == P_PAID else None
+                    if kind == P_UNKNOWN:
+                        kind, order_no = self._settle_unknown(ps, buyer, v.amount)
+                        if kind == P_UNKNOWN:
+                            d = self._fail(ps, buyer, v.amount, '확인불가')
+                            self.stop(
+                                f'{buyer} {v.amount:,}원권 결제 여부 모름(재판정도 확인불가) — {failure_line(d)}'
+                            )
+                            return self.summary()
+                    if kind == P_BLOCKED:
+                        d = self._fail(ps, buyer, v.amount, '막힘')
+                        self.stop(f'{buyer} {v.amount:,}원권 결제 시작 전 막힘 — {failure_line(d)}')
+                        return self.summary()
+                    if kind == P_NOT_PAID:
+                        streak += 1
+                        d = self._fail(ps, buyer, v.amount, '미결제')
+                        if streak >= self.max_fail_streak:
+                            self.stop(f'미결제 연속 {streak}번 — 마지막: {failure_line(d)}')
+                            return self.summary()
+                        self.notify.post(
+                            f'{buyer} {v.amount:,}원권 미결제 확인 — {failure_line(d)} · '
+                            f'{int(self.not_paid_rest_s)}초 뒤 다시(연속 {streak}/{self.max_fail_streak})'
+                        )
+                        self.sleep(self.not_paid_rest_s)
+                        continue
+                    # 결제됨 → 대상 계정에 링크로 등록, 잔액 +액면가 확인
+                    assert order_no is not None
+                    streak = 0
+                    self.orders.append(order_no)
+                    self.paid += 1
+                    confirmed_prev = False
+                    res = self.redeem_link_fn(
+                        self.reg,
+                        self.target,
+                        order_no,
+                        state_path=self.state_path,
+                        notify=None,
+                        buyer=buyer,
+                        amount=v.amount,
+                    )
+                    if res.after is not None:
+                        self.end_bal = res.after
+                    if not res.ok:
+                        self._progress(
+                            buyer, v.amount, order_no, f'등록 {res.result}', reason=res.reason[:200]
+                        )
+                        self.stop(
+                            f'주문 {order_no}({buyer} {v.amount:,}원권) 결제됨, {self.target} 등록 {res.result}: {res.reason}'
+                        )
+                        return self.summary()
+                    if res.before is not None and res.before != bal:
+                        self.notify.post(
+                            f'참고: {self.target} 등록 직전 잔액 {res.before:,} ≠ 예상 {bal:,}'
+                        )
+                    bal = int(res.after)  # type: ignore[arg-type]
+                    self.end_bal = bal
+                    confirmed_prev = True
+                    self.bought.append({'buyer': buyer, 'amount': v.amount, 'order_no': order_no})
+                    self._progress(buyer, v.amount, order_no, '완료')
+                    self.notify.post(
+                        f'{self.paid}장째 완료 ✅ {buyer} {v.amount:,}원권 · 주문 {order_no} → {self.target} 잔액 {bal:,}원'
+                    )
+        if self.target_krw - bal >= self.min_amount:
+            self.exhausted = True
+        return self.summary()
+
+    def summary(self) -> dict[str, Any]:
+        total_won = sum(int(b['amount']) for b in self.bought)
+        if self.stopped:
+            result = R_STOPPED
+        elif self.exhausted:
+            result = R_EXHAUSTED
+        else:
+            result = R_DONE
+
+        def w(v: int | None) -> str:
+            return f'{v:,}원' if v is not None else '?'
+
+        line = (
+            f'{result} — {self.target} {w(self.start_bal)} → {w(self.end_bal)} · 결제 {self.paid}장({total_won:,}원)'
+            + (f' · 주문 {", ".join(self.orders)}' if self.orders else '')
+            + (f' · 실패 {len(self.failures)}장' if self.failures else '')
+        )
+        if self.exhausted:
+            line += ' · 구매 계정 ' + ', '.join(self.buyers) + ' 모두 살 수 있는 종류 없음'
+        self.notify.post(line)
+        return {
+            'result': result,
+            'reason': self.stopped or ('구매 계정 모두 구매수량 초과' if self.exhausted else ''),
+            'target': self.target,
+            'buyers': self.buyers,
+            'start_balance': {self.target: self.start_bal},
+            'end_balance': {self.target: self.end_bal},
+            'paid': self.paid,
+            'paid_won': total_won,
+            'orders': self.orders,
+            'bought': self.bought,
+            'blocked': self.blocked,
+            'login_failed': self.login_failed,
+            'limit_seen': self.limit_seen,
+            'failures': self.failures,
+        }
+
+
+def run_pay_for(
+    force: bool, buyer: str, amount: int, send_via: str = DEFAULT_SEND_VIA
+) -> dict[str, Any]:
+    """money_voucher_buy pay 1장(같은 프로세스) — 구매 계정·액면가 지정."""
+    argv = ['--stage', 'pay', '--send-via', send_via, '--profile', buyer, '--amount', str(amount)]
+    if force:
+        argv.append('--force')
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = buy.main(argv)
+    out = parse_pay_summary(buf.getvalue())
+    out.setdefault('result', None)
+    out['exit_code'] = rc
+    return out
+
+
 CAMPAIGN_WAIT_S = 600
 CAMPAIGN_MINUTES = 30
 CAMPAIGN_HEARTBEAT_S = 60
 
 
 @contextlib.contextmanager
-def phone_campaign(
-    notify: Any, *, lock_mod: Any = None, wake: Any = None, wake_kakao: bool = True
-):
+def phone_campaign(notify: Any, *, lock_mod: Any = None, wake: Any = None, wake_kakao: bool = True):
     """채우기 전체 동안 폰 관제탑 열쇠(결제 급)를 쥐고 1분마다 연장한다. 연락처 방식이면 시작할 때 카톡을 깨운다.
 
     같은 프로세스의 결제·번호 읽기 잠금(money-voucher:pid, money-voucher-redeem:pid, harness-phone:pid)은
@@ -468,8 +776,14 @@ def phone_campaign(
     serial = pay_phone()
     mod = lock_mod if lock_mod is not None else buy._load_shared_lock()
     owner = f'money-topup-fill:{os.getpid()}:0'
-    if not mod.acquire(serial, owner, minutes=CAMPAIGN_MINUTES, wait=CAMPAIGN_WAIT_S,
-                       note='무신사머니 상품권 채우기(전체)', priority='pay'):
+    if not mod.acquire(
+        serial,
+        owner,
+        minutes=CAMPAIGN_MINUTES,
+        wait=CAMPAIGN_WAIT_S,
+        note='무신사머니 상품권 채우기(전체)',
+        priority='pay',
+    ):
         raise RuntimeError(f'폰 {serial} 관제탑 열쇠를 10분 안에 못 받아 채우기를 시작하지 않음')
     stop = threading.Event()
 
@@ -506,109 +820,90 @@ def phone_campaign(
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description='무신사머니 두 계정을 200만원까지 7만원권으로 채운다')
-    ap.add_argument('--max-count', type=int, default=DEFAULT_MAX_COUNT, help='이번 실행 최대 장수')
-    ap.add_argument('--accounts', default=','.join(DEFAULT_ACCOUNTS), help='쉼표로(순서대로)')
-    ap.add_argument('--plan', action='store_true', help='잔액만 읽어 계획 출력(결제 안 함)')
-    ap.add_argument(
-        '--send-via',
-        choices=('link', 'contact'),
-        default=DEFAULT_SEND_VIA,
-        help='link(기본): 주문 상세 선물 링크로 등록 / contact: 알림톡 번호를 폰에서 읽어 등록',
+    ap = argparse.ArgumentParser(
+        description='무신사머니 대상 계정을 200만원까지 — 9종류 큰 금액부터 × 구매 계정 돌려 사기(구매수량 초과 창이 뜰 때까지)'
     )
+    ap.add_argument(
+        '--max-count', type=int, default=DEFAULT_ROTATE_MAX, help='이번 실행 최대 결제 장수'
+    )
+    ap.add_argument('--target', default=DEFAULT_ACCOUNTS[0], help='채울 계정(상품권을 넣을 프로필)')
+    ap.add_argument(
+        '--buyers',
+        default=None,
+        help=f'구매 계정 쉼표 순서대로(없으면 환경변수 {ENV_BUYERS}, 그것도 없으면 구매 프로필 1개)',
+    )
+    ap.add_argument('--plan', action='store_true', help='잔액만 읽어 계획 출력(결제 안 함)')
     ap.add_argument(
         '--force-first',
         action='store_true',
         help='첫 장도 pay --force (오늘 결제 기록을 사람이 확인했을 때만)',
     )
     ap.add_argument(
-        '--wait-s',
-        type=float,
-        default=CONTACT_WAIT_S,
-        help='contact: 결제 뒤 알림톡 번호를 기다릴 초(기본 900)',
-    )
-    ap.add_argument(
-        '--no-phone-lock', action='store_true', help='번호 읽기 때 폰 잠금을 잡지 않는다(테스트용)'
-    )
-    ap.add_argument(
         '--phone',
         default=None,
-        help='결제 승인·번호 읽기에 쓸 폰 시리얼(없으면 환경변수 SAMBA_PAY_PHONE, 그것도 없으면 임성희폰). '
-        '다른 폰이면 그 폰만 잠그고 임성희폰 하네스 작업은 계속 돈다',
+        help='결제 승인에 쓸 폰 시리얼(없으면 환경변수 SAMBA_PAY_PHONE)',
     )
     ap.add_argument(
         '--slack',
         action=argparse.BooleanOptionalAction,
         default=None,
-        help='기본: --plan 아니면 켜짐',
+        help='기본: --plan 아니면 켜짐(SAMBA_MONEY_SLACK=1 일 때만 실제로 보냄)',
     )
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.WARNING, stream=sys.stderr)
     if a.phone and a.phone.strip():
-        # 이 프로세스의 모든 폰 작업(결제 승인·번호 읽기·카톡 깨우기·폰 잠금)이 이 값을 본다 — ssg_gift_accept.pay_phone
         os.environ['SAMBA_PAY_PHONE'] = a.phone.strip()
-    accounts = [x.strip() for x in a.accounts.split(',') if x.strip()]
-    bad = [x for x in accounts if x not in redeem.ACCOUNTS]
-    if bad or not accounts:
-        print(json.dumps({'result': '중단', 'reason': f'모르는 계정 {bad}'}, ensure_ascii=False))
+    target = a.target.strip()
+    if target not in redeem.ACCOUNTS:
+        print(json.dumps({'result': '중단', 'reason': f'모르는 계정 {target}'}, ensure_ascii=False))
+        return 2
+    buyers = (
+        list(dict.fromkeys(x.strip() for x in a.buyers.split(',') if x.strip()))
+        if a.buyers
+        else default_buyers()
+    )
+    if not buyers:
+        print(json.dumps({'result': '중단', 'reason': '구매 계정 없음'}, ensure_ascii=False))
         return 2
     slack = a.slack if a.slack is not None else not a.plan
-    if not a.plan:
-        need = [buy.ENV_RECIPIENT_NAME] + (
-            [buy.ENV_RECIPIENT_PHONE] if a.send_via == 'contact' else []
-        )
-        miss = [k for k in need if not os.environ.get(k, '').strip()]
-        if miss:
-            print(
-                json.dumps(
-                    {'result': '중단', 'reason': f'환경변수 없음: {", ".join(miss)}'},
-                    ensure_ascii=False,
-                )
+    if not a.plan and not os.environ.get(buy.ENV_RECIPIENT_NAME, '').strip():
+        print(
+            json.dumps(
+                {'result': '중단', 'reason': f'환경변수 없음: {buy.ENV_RECIPIENT_NAME}'},
+                ensure_ascii=False,
             )
-            return 2
+        )
+        return 2
     try:
         with redeem.window_session(slack) as (reg, notify):
             if a.plan:
-                bals = {acc: reg.balance(acc) for acc in accounts}
-                counts = plan_counts(bals, accounts, a.max_count)
+                bal = reg.balance(target)
+                need = None if bal is None else max(0, TARGET_KRW - bal)
+                guess = greedy_plan(need or 0)
                 block = buy.preflight(
                     buy.load_state(buy.STATE_PATH), buy.now_kst().date().isoformat(), force=False
                 )
                 out: dict[str, Any] = {
                     'result': '계획',
-                    'send_via': a.send_via,
-                    'balance': bals,
-                    'counts': counts,
-                    'total': sum(counts.values()),
-                    'after': {
-                        acc: (
-                            bals[acc] + counts[acc] * AMOUNT_KRW if bals[acc] is not None else None
-                        )
-                        for acc in accounts
-                    },
+                    'target': target,
+                    'buyers': buyers,
+                    'balance': {target: bal},
+                    'need': need,
+                    'guess': guess,
+                    'total': len(guess),
                     'first_pay_block': block,
                 }
                 print(json.dumps(out, ensure_ascii=False))
                 return 0
-            phone = None
-            if a.send_via == 'contact':
-                locks = (
-                    None
-                    if a.no_phone_lock
-                    else redeem.make_phone_locks('무신사머니 상품권 번호 읽기')
-                )
-                phone = redeem.PhoneSide(locks=locks)
-            filler = Filler(
+            filler = RotatingFiller(
                 reg=reg,
-                phone=phone,
                 notify=notify,
-                accounts=accounts,
+                target=target,
+                buyers=buyers,
+                pay=lambda force, buyer, amount: run_pay_for(force, buyer, amount),
                 max_count=max(0, a.max_count),
-                pay=lambda force: run_pay(force, a.send_via),
-                send_via=a.send_via,
-                rejudge=lambda ps: rejudge_by_history(ps, reg.voucher_orders),
+                rejudge=lambda ps, buyer: rejudge_by_history(ps, lambda: reg.voucher_orders(buyer)),
                 force_first=a.force_first,
-                wait_s=a.wait_s,
             )
             try:
                 # 채우기 동안 하네스의 무신사·29CM 주문을 보류한다(사장님 2026-12-01). 이미 사는 중인 주문은 끝날 때까지 기다린다
@@ -618,10 +913,10 @@ def main(argv: list[str] | None = None) -> int:
                 with musinsa_hold.hold('무신사머니 상품권 채우기', phone=pay_phone()):
                     busy = musinsa_hold.wait_harness_idle()
                     if busy:
-                        notify.post(f'참고: 하네스가 {busy} 를 사는 중이라 끝나기를 기다리지 못하고 시작합니다')
-                    # 채우기가 끝날 때까지 고른 폰의 열쇠를 통째로 쥔다(결제 급) — 장 사이에 송장 읽기·선물 수락이
-                    # 끼어들어 카톡을 끄거나 화면을 바꾸지 못하게(사장님 2026-12-01 "2시간짜리 일인데 왜 끼어들어")
-                    with phone_campaign(notify, wake_kakao=a.send_via == 'contact'):
+                        notify.post(
+                            f'참고: 하네스가 {busy} 를 사는 중이라 끝나기를 기다리지 못하고 시작합니다'
+                        )
+                    with phone_campaign(notify, wake_kakao=False):
                         out = filler.run()
             except Exception as e:  # 예상 못 한 오류도 슬랙에 남기고 멈춘다
                 notify.post(
@@ -637,7 +932,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 5
     print(json.dumps(out, ensure_ascii=False))
-    return 0 if out['result'] == '완료' else 4
+    return 0 if out['result'] in (R_DONE, R_EXHAUSTED) else 4
 
 
 if __name__ == '__main__':
