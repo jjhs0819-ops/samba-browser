@@ -34,6 +34,7 @@ from typing import Any
 
 import httpx
 
+from samba_agent.agents.base import split_page_dialogs
 from samba_agent.agents.payer import _LOTTECARD_CODE_JS, _LOTTECARD_DONE_JS, DECLINED_MARKERS
 from samba_agent.bridge.client import BridgeClient, BridgeError
 from samba_agent.ops.masking import mask_text
@@ -1093,7 +1094,16 @@ class Runner:
 
     # ─ 2. 주문서 ─
     def open_checkout(self) -> OrderForm:
-        r = self.js(_js(_OPEN_JS, URL=self.voucher.url, PROFILE=self.profile))
+        raw = self.bridge.call(
+            'run_js', code=_js(_OPEN_JS, URL=self.voucher.url, PROFILE=self.profile)
+        ).result
+        # 선물하기 뒤 무신사 경고창(alert)은 앱이 닫고 결과 머리에 `page dialog: "…"` 로 붙여 준다
+        body, dialogs = split_page_dialogs(raw)
+        r = _json(body)
+        if dialogs:
+            r.setdefault('fresh', [])
+            r['fresh'] = [*dialogs, *r['fresh']]
+            self.summary['gift_dialogs'] = [mask_text(d)[:200] for d in dialogs]
         self.tab = r.get('tab') or self.tab
         if not r.get('ok'):
             if r.get('login') is False:
