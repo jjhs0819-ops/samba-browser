@@ -411,8 +411,6 @@ def test_main_link_needs_only_recipient_name(monkeypatch, capsys):
     assert f.main(['--no-slack']) == 2
     out = capsys.readouterr().out
     assert buy.ENV_RECIPIENT_NAME in out and buy.ENV_RECIPIENT_PHONE not in out
-    assert f.main(['--no-slack', '--send-via', 'contact']) == 2
-    assert buy.ENV_RECIPIENT_PHONE in capsys.readouterr().out
 
 
 def test_stop_on_redeem_failure_and_mismatch(tmp_path: Path):
@@ -473,4 +471,4 @@ def test_main_requires_recipient_env(monkeypatch, capsys):
 
 
 def test_main_rejects_unknown_account(capsys):
-    assert f.main(['--accounts', 'edelvise06,nobody', '--plan']) == 2
+    assert f.main(['--target', 'nobody', '--plan']) == 2

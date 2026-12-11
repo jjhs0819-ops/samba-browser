@@ -618,10 +618,10 @@ class DoneBridge(FakeBridge):
             self.events.append('done_click')
             self.done_clicks += 1
             return _Res('{"clicked": true}')
-        if name == 'run_js' and 'amount70' in code:
+        if name == 'run_js' and 'amountSeen' in code:
             self.events.append('done_check')
             if self.done_after is not None and self.done_clicks >= self.done_after:
-                return _Res('{"done": true, "no": "202612011000000001", "amount70": true}')
+                return _Res('{"done": true, "no": "202612011000000001", "amountSeen": true}')
             return _Res('{"done": false}')
         return super().call(name, **kw)
 
