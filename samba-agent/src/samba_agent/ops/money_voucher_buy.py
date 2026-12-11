@@ -1147,7 +1147,14 @@ class Runner:
         if not r.get('ok'):
             if r.get('login') is False:
                 raise NotSignedIn(f'{self.profile} 로그인 안 됨 — 상품 페이지에 로그아웃 링크 없음')
-            seen = ' / '.join([str(r.get('modal') or '')] + [str(x) for x in r.get('fresh') or []])
+            # 경고창 문구가 있으면 그것만(화면 줄 차이는 잡음이 많다), 없으면 창·새 줄을 남긴다
+            seen = (
+                ' / '.join(dialogs)
+                if dialogs
+                else ' / '.join(
+                    [str(r.get('modal') or '')] + [str(x) for x in r.get('fresh') or []]
+                )
+            )
             if seen.strip(' /'):
                 # 창 문구는 첫 실기에서 확인한다 — 요약에 남긴다(개인정보 없는 화면 안내)
                 self.summary['after_gift_click'] = mask_text(seen)[:400]
