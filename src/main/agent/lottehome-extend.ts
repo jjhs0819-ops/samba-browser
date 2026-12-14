@@ -79,7 +79,8 @@ export function isLhDryRun(args: Pick<LhExtendArgs, 'dry_run' | 'mode'>): boolea
 // 맥 크롬에서 쓰던 함수 그대로(수정하면 맥 사본과 함께 고친다)
 export const LH_EXTEND_FN = `async function lhExtend(cfg) {
   const RS = '\\u001e', US = '\\u001f', NUL = '\\u0003'
-  const HOST = 'https://partner.lotteimall.com'
+  // [12-14] 새 시스템은 partners.lotteimall.com — 지금 탭과 같은 주소로 보낸다(다른 주소면 쿠키가 안 실린다)
+  const HOST = location.origin
   const app = nexacro.getApplication()
   const user = (k) => String(app.gds_User.getColumn(0, k) || '').trim()
   const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -277,6 +278,13 @@ export const LH_FORM_FN = `async function lhForm(cfg) {
         if (!hostDs || (ds.getRowCount() > 0 && hostDs.getRowCount() === 0)) { host = f; hostDs = ds }
       }
     }
+  }
+  if (cfg.mode === 'inspect' && cfg.button && host) {
+    // 함수 하나의 전체 소스(신청 버튼이 어느 서버 주소로 무엇을 보내는지 읽기용)
+    const names = cfg.button.split(',')
+    const out = {}
+    for (const n of names) { try { out[n] = String(host.form[n]).slice(0, 12000) } catch (e) { out[n] = 'ERR ' + e } }
+    return JSON.stringify(out)
   }
   if (cfg.mode === 'inspect') {
     const res = { forms: forms.length, host: host ? host.path : null, datasets: [], buttons: [], calls: [] }

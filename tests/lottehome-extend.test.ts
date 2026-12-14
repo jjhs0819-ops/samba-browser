@@ -53,6 +53,7 @@ async function run(
       })
     },
     document: { cookie: 'JSESSIONID=abc; TS01=xyz; other=1' },
+    location: { origin: 'https://partners.lotteimall.com' },
     fetch: async (url: string, init: { body: string }) => {
       const path = new URL(url).pathname
       calls.push({ path, body: init.body })
