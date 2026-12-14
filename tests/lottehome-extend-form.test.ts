@@ -1,7 +1,11 @@
 // 새 시스템 연장 창(넥사크로 폼) 스크립트 — 가짜 넥사크로 폼으로 돌려 본다 [2026-12-14]
 import { describe, it, expect } from 'vitest'
 import vm from 'node:vm'
-import { buildLhExtendScript, isLhDryRun, type LhExtendArgs } from '../src/main/agent/lottehome-extend'
+import {
+  buildLhExtendScript,
+  isLhDryRun,
+  type LhExtendArgs
+} from '../src/main/agent/lottehome-extend'
 
 class FakeDs {
   name: string
@@ -12,30 +16,72 @@ class FakeDs {
     this.cols = cols
     this.data = data
   }
-  getColCount() { return this.cols.length }
-  getColID(i: number) { return this.cols[i] }
-  getRowCount() { return this.data.length }
-  getColumn(r: number, c: string) { return this.data[r][c] }
-  setColumn(r: number, c: string, v: string) { this.data[r][c] = v }
+  getColCount(): number {
+    return this.cols.length
+  }
+  getColID(i: number): string {
+    return this.cols[i]
+  }
+  getRowCount(): number {
+    return this.data.length
+  }
+  getColumn(r: number, c: string): string {
+    return this.data[r][c]
+  }
+  setColumn(r: number, c: string, v: string): void {
+    this.data[r][c] = v
+  }
 }
 
 function coll<T>(items: T[]): T[] & { length: number } {
   return items
 }
 
-function makeWorld(clickEffect?: (form: Record<string, unknown>) => void) {
+function makeWorld(clickEffect?: (form: Record<string, unknown>) => void): {
+  sandbox: Record<string, unknown>
+  grid: FakeDs
+} {
   const grid = new FakeDs(
     'ds_grid',
-    ['CHK', 'ORD_DTL_SN', 'ORD_NO', 'REQ_SND_CONTR_DT', 'REQ_CAUS_CD', 'REQ_DTL_CAUS', 'RCVR_NM', 'RCVR_CELL_NO'],
-    [{ CHK: '0', ORD_DTL_SN: '1145068420', ORD_NO: '20261214H68115', REQ_SND_CONTR_DT: '', REQ_CAUS_CD: '', REQ_DTL_CAUS: '', RCVR_NM: '홍길동', RCVR_CELL_NO: '010-0000-0000' }]
+    [
+      'CHK',
+      'ORD_DTL_SN',
+      'ORD_NO',
+      'REQ_SND_CONTR_DT',
+      'REQ_CAUS_CD',
+      'REQ_DTL_CAUS',
+      'RCVR_NM',
+      'RCVR_CELL_NO'
+    ],
+    [
+      {
+        CHK: '0',
+        ORD_DTL_SN: '1145068420',
+        ORD_NO: '20261214H68115',
+        REQ_SND_CONTR_DT: '',
+        REQ_CAUS_CD: '',
+        REQ_DTL_CAUS: '',
+        RCVR_NM: '홍길동',
+        RCVR_CELL_NO: '010-0000-0000'
+      }
+    ]
   )
   const codes = new FakeDs('ds_caus', ['CD', 'CD_NM'], [{ CD: '01', CD_NM: '재고확보지연' }])
   const popupForm: Record<string, unknown> = {
     objects: coll([grid, codes]),
     components: coll([] as unknown[]),
-    fn_save: function () { return 'this.transaction("save", "svc::nexa/x/registDlvWthdReq.lotte")' }
+    fn_save: function () {
+      return 'this.transaction("save", "svc::nexa/x/registDlvWthdReq.lotte")'
+    }
   }
-  const btn = { name: 'btn_req', text: '발송약정/발송불가복구 신청', click: () => { (popupForm.confirm as (m: string) => boolean)('신청하시겠습니까?'); clickEffect?.(popupForm) } }
+  const btn = {
+    name: 'btn_req',
+    text: '발송약정/발송불가복구 신청',
+    click: () => {
+      ;(popupForm.confirm as (m: string) => boolean)('신청하시겠습니까?')
+      clickEffect?.(popupForm)
+    }
+  }
   ;(popupForm.components as unknown[]).push(btn)
   const mainForm = { objects: coll([]), components: coll([]) }
   const sandbox: Record<string, unknown> = {
@@ -50,8 +96,14 @@ function makeWorld(clickEffect?: (form: Record<string, unknown>) => void) {
   return { sandbox, grid }
 }
 
-async function run(args: Partial<LhExtendArgs>, sandbox: Record<string, unknown>) {
-  const full: LhExtendArgs = { sns: ['1145068420'], rqsr_nm: 'x', rqsr_cell: '010-1234-5678', ...args }
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function run(args: Partial<LhExtendArgs>, sandbox: Record<string, unknown>): Promise<any> {
+  const full: LhExtendArgs = {
+    sns: ['1145068420'],
+    rqsr_nm: 'x',
+    rqsr_cell: '010-1234-5678',
+    ...args
+  }
   const raw = await vm.runInNewContext(buildLhExtendScript(full), sandbox)
   return JSON.parse(raw as string)
 }
@@ -75,18 +127,34 @@ describe('롯데홈 연장 창(새 시스템) 스크립트', () => {
 
   it('form 확인만: 값만 넣고 버튼은 안 누른다 · {NOTICE} 는 고정 안내문', async () => {
     let clicked = false
-    const { sandbox, grid } = makeWorld(() => { clicked = true })
-    const res = await run({ mode: 'form', set: { CHK: '1', REQ_SND_CONTR_DT: '20261223', REQ_DTL_CAUS: '{NOTICE}' }, button: '발송약정/발송불가복구 신청' }, sandbox)
+    const { sandbox, grid } = makeWorld(() => {
+      clicked = true
+    })
+    const res = await run(
+      {
+        mode: 'form',
+        set: { CHK: '1', REQ_SND_CONTR_DT: '20261223', REQ_DTL_CAUS: '{NOTICE}' },
+        button: '발송약정/발송불가복구 신청'
+      },
+      sandbox
+    )
     expect(res.result).toBe('DRY')
     expect(clicked).toBe(false)
     expect(grid.data[0].REQ_SND_CONTR_DT).toBe('20261223')
-    expect(grid.data[0].REQ_DTL_CAUS).toMatch(/^예상 배송 일정은 \d+월 \d+일~\d+월 \d+일 입니다\. 불편을 드려 죄송합니다\./)
+    expect(grid.data[0].REQ_DTL_CAUS).toMatch(
+      /^예상 배송 일정은 \d+월 \d+일~\d+월 \d+일 입니다\. 불편을 드려 죄송합니다\./
+    )
   })
 
   it('form 신청: 버튼을 누르고 확인창은 자동 확인, 글을 모은다', async () => {
     let clicked = false
-    const { sandbox } = makeWorld(() => { clicked = true })
-    const res = await run({ mode: 'form', dry_run: false, set: { CHK: '1' }, button: '발송약정/발송불가복구 신청' }, sandbox)
+    const { sandbox } = makeWorld(() => {
+      clicked = true
+    })
+    const res = await run(
+      { mode: 'form', dry_run: false, set: { CHK: '1' }, button: '발송약정/발송불가복구 신청' },
+      sandbox
+    )
     expect(res.result).toBe('CLICKED')
     expect(clicked).toBe(true)
     expect(res.msgs).toContain('fconfirm:신청하시겠습니까?')

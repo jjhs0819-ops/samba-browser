@@ -31,8 +31,14 @@ export const lhExtendInputSchema = {
   // [2026-12-14] 새 시스템 — 옛 서버 호출(api)은 경로가 죽어, 열려 있는 [발송약정연장 신청] 창의 넥사크로 값을
   // 직접 다룬다. inspect = 창 구조 읽기만 / form = 대상 행에 값 넣기(dry_run:false 면 신청 버튼까지)
   mode: z.enum(['api', 'inspect', 'form']).optional(),
-  ds: z.string().regex(/^[A-Za-z0-9_]{1,60}$/).optional(),
-  sn_col: z.string().regex(/^[A-Za-z0-9_]{1,40}$/).optional(),
+  ds: z
+    .string()
+    .regex(/^[A-Za-z0-9_]{1,60}$/)
+    .optional(),
+  sn_col: z
+    .string()
+    .regex(/^[A-Za-z0-9_]{1,40}$/)
+    .optional(),
   set: z.record(z.string().regex(/^[A-Za-z0-9_]{1,40}$/), z.string().max(300)).optional(),
   button: z.string().max(40).optional()
 }
