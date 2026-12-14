@@ -218,7 +218,9 @@ def musinsa(monkeypatch) -> BuyerAgent:
     return agent
 
 
-def _mock(read: dict[str, object], tiles: dict[str, dict[str, object]], calls: list) -> None:
+def _mock(
+    read: dict[str, object], tiles: dict[str, dict[str, object]], calls: list, swipe: dict[str, object] | None = None
+) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         body = _json.loads(request.content)['args']
         name, args = body['name'], _json.loads(body.get('args') or '{}')
@@ -227,6 +229,9 @@ def _mock(read: dict[str, object], tiles: dict[str, dict[str, object]], calls: l
             return _page(_json.dumps(read, ensure_ascii=False))
         if name == 'musinsa_pay_rule' and args.get('mode') == 'tile':
             return _page(_json.dumps(tiles.get(args['tile'], {'ok': True, 'usable': False}), ensure_ascii=False))
+        if name == 'musinsa_pay_rule' and args.get('mode') == 'swipe':
+            # 기본: 넥슨 카드가 카드 줄에 없어 못 옮김
+            return _page(_json.dumps(swipe or {'ok': False, 'note': 'card not reached'}, ensure_ascii=False))
         raise AssertionError(f'예상치 못한 run_script: {name} {args}')
 
     respx.post(f'{URL}/tool/run_script').mock(side_effect=handler)
@@ -588,6 +593,18 @@ def test_머니_부족이면_넥슨_현대카드로(musinsa, monkeypatch) -> Non
     # 원가 = 실제 결제 금액(청구할인 계수 안 곱함)
     assert (snap['cost'], snap['pay_amount'], snap['billed_discount']) == (76300, 76300, 0.0)
     assert not snap.get('pay_tile')
+    # 기록·검증도 계수를 곱지 않게 넘긴다(사장님 2026-12-14)
+    assert snap['paid_is_cost'] is True
+
+
+def test_넥슨_결제_기록_원가는_실결제액() -> None:
+    # 실기 2026-12-14 202612148501A1: 결제 38,130 인데 기록이 현대 2.7% 를 곱해 37,100 → 견적 오차로 확인필요
+    from samba_agent.agents.source_detail import billed_cost
+
+    detail = {'paid': 38130, 'reward': 1520, 'points_used': 0, 'card': '무신사페이 - 현대카드'}
+    assert billed_cost(detail, {'paid_is_cost': True}) == 38130
+    # 표시가 없으면(다른 현대카드 결제) 예전처럼 계수
+    assert billed_cost(detail, {}) == round(38130 * 0.973)
 
 
 @respx.mock
@@ -598,17 +615,43 @@ def test_머니_충분하면_넥슨이_아니라_머니(musinsa, monkeypatch) ->
     snap = _snap()
     musinsa._apply_payment_quotes(_a(), 'buy-1', snap)
     assert snap['pay_method'] == '무신사머니'
+    assert not snap.get('paid_is_cost')
 
 
 @respx.mock
 def test_맨_앞_카드가_넥슨이_아니면_사람에게(musinsa, monkeypatch) -> None:
     monkeypatch.delenv('SAMBA_MUSINSA_FALLBACK_CARD', raising=False)
     calls: list = []
-    _mock(_nexon_read(active='NH카드 (275*)'), {}, calls)
+    # 끌어 넘기기도 못 했으면(예: 카드 줄에 넥슨 카드가 없음) 사람에게
+    _mock(_nexon_read(active='NH카드 (275*)'), {}, calls, swipe={'ok': False, 'active': 'NH카드 (275*)', 'note': 'card not reached'})
     with pytest.raises(AgentFailure) as e:
         musinsa._apply_payment_quotes(_a(), 'buy-1', _snap())
     assert e.value.fail_reason is FailReason.MONEY_INSUFFICIENT
-    assert '넥슨 현대카드' in e.value.reason and 'NH카드' in e.value.reason
+    assert '넥슨 현대카드' in e.value.reason and 'NH카드' in e.value.reason and 'card not reached' in e.value.reason
+    assert [args.get('card') for _n, args in calls if args.get('mode') == 'swipe'] == ['현대카드 (250*)']
+
+
+@respx.mock
+def test_맨_앞_카드가_농협이면_넥슨으로_끌어_넘겨_결제(musinsa, monkeypatch) -> None:
+    # 실기 2026-12-14: 로봇이 농협 타일로 결제한 뒤 맨 앞 카드가 NH 가 되어 ④ 가 전부 확인필요로 쌓였다
+    monkeypatch.delenv('SAMBA_MUSINSA_FALLBACK_CARD', raising=False)
+    calls: list = []
+    moved = {'ok': True, 'active': '현대카드 (250*)', 'cost': 76300, 'reward': 600, 'points_used': 0, 'note': None}
+    _mock(_nexon_read(active='NH카드 (275*)'), {}, calls, swipe=moved)
+    snap = _snap()
+    musinsa._apply_payment_quotes(_a(), 'buy-1', snap)
+    assert (snap['pay_method'], snap['pay_card_name'], snap['cost']) == ('무신사페이', '현대카드 (250', 76300)
+    assert snap['paid_is_cost'] is True
+
+
+@respx.mock
+def test_끌었는데_다른_카드가_앞이면_사람에게(musinsa, monkeypatch) -> None:
+    monkeypatch.delenv('SAMBA_MUSINSA_FALLBACK_CARD', raising=False)
+    calls: list = []
+    _mock(_nexon_read(active='NH카드 (275*)'), {}, calls, swipe={'ok': True, 'active': '현대카드 (2501)', 'cost': 76300})
+    with pytest.raises(AgentFailure) as e:
+        musinsa._apply_payment_quotes(_a(), 'buy-1', _snap())
+    assert e.value.fail_reason is FailReason.MONEY_INSUFFICIENT
 
 
 @respx.mock

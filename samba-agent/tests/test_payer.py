@@ -2106,3 +2106,27 @@ def test_결제창_없이_주문완료면_사람에게_넘기지_않고_성공_�
     out = agent(reg)(assignment(reg, dry_run=False))
     assert out.status == 'ok' and 'card' in seen
     assert not fill.called
+
+
+@respx.mock
+def test_넥슨_현대카드_결제는_결제_직전에_카드를_끌어_맞추게_넘긴다(reg, monkeypatch):
+    # 2026-12-14: 맨 앞 카드가 바뀌어 있으면 select 가 '현대카드 (250*)' 로 끌어 맞춘다
+    monkeypatch.delenv('SAMBA_MUSINSA_FALLBACK_CARD', raising=False)
+    seen: list = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)['args']
+        seen.append(json.loads(body.get('args') or '{}'))
+        return page(json.dumps({'ok': True, 'active': '현대카드 (250*) 신용카드 일시불'}, ensure_ascii=False))
+
+    respx.post(f'{URL}/tool/run_script').mock(side_effect=handler)
+    respx.post(f'{URL}/tool/progress').mock(return_value=page('ok'))
+    agent = _payer_agent(reg)
+    agent.evidence = []
+    nexon = assignment(reg, dry_run=False, handoff={'buy_source': 'MUSINSA', 'pay_card_name': '현대카드 (250', 'order_tab': 'T1'})
+    agent._select_pay_card(nexon)
+    assert seen[-1] == {'mode': 'select', 'tab': 'T1', 'pay_card': '현대카드 (250', 'card': '현대카드 (250*)'}
+    # 다른 카드(무신사 현대카드)는 끌지 않는다
+    other = assignment(reg, dry_run=False, handoff={'buy_source': 'MUSINSA', 'pay_card_name': '무신사 현대카드', 'order_tab': 'T1'})
+    agent._select_pay_card(other)
+    assert 'card' not in seen[-1]

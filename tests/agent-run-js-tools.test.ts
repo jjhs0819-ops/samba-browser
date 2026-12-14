@@ -38,7 +38,9 @@ const { pageBridge } = vi.hoisted(() => ({
     isSecretField: vi.fn(async () => false),
     overlays: vi.fn(async () => []),
     captchaHint: vi.fn(async () => ({ needsUser: false, matched: '' })),
-    waitForLoad: vi.fn(async () => {})
+    waitForLoad: vi.fn(async () => {}),
+    rectOf: vi.fn(async () => ({ x: 200, y: 400 })),
+    dragHuman: vi.fn(async () => true)
   }
 }))
 vi.mock('../src/main/browser/page-bridge', () => ({ pageBridge }))
@@ -167,6 +169,23 @@ describe('run_js 는 도구와 같은 가드를 지난다', () => {
     expect(await run('return await page.click(3)')).toContain('safety no_pay')
     expect(await run('return await page.clickNative(3)')).toContain('safety no_pay')
     expect(pageBridge.click).not.toHaveBeenCalled()
+  })
+
+  it('page.drag 는 요소 가운데에서 진짜 마우스로 끌어 넘긴다(무신사페이 카드 줄)', async () => {
+    pageBridge.textOf.mockResolvedValue('현대카드 (250*)')
+    const { run } = build({ mode: 'full', safety: 'no_pay' })
+    expect(await run('return await page.drag(3, -300)')).toBe('ok')
+    expect(pageBridge.dragHuman).toHaveBeenCalledWith(fakeTab, 200, 400, -300, 0)
+  })
+
+  it('page.drag 는 거의 안 움직이는 끌기(=클릭)와 결제 버튼을 거절한다', async () => {
+    pageBridge.dragHuman.mockClear()
+    const { run } = build({ mode: 'full', safety: 'no_pay' })
+    pageBridge.textOf.mockResolvedValue('현대카드 (250*)')
+    expect(await run('return await page.drag(3, 5)')).toContain('bad drag distance')
+    pageBridge.textOf.mockResolvedValue('37,850원 결제하기')
+    expect(await run('return await page.drag(3, -300)')).toContain('safety no_pay')
+    expect(pageBridge.dragHuman).not.toHaveBeenCalled()
   })
 
   it('safety probe 는 코드를 돌리지 않고 지원 여부만 답한다', async () => {

@@ -1827,6 +1827,30 @@ overlays left: ${after.length}${kept}`
             ? 'ok'
             : 'failed: click not sent'
         }
+        case 'page.drag': {
+          // 요소 가운데에서 진짜 마우스로 (dx,dy) 만큼 끌어 넘긴다 — 끌기로만 넘어가는 슬라이드(무신사페이 카드 줄)
+          const tab = activeOr(ctx)
+          if (!tab) return 'no active tab'
+          const dx = Number(args[1])
+          const dy = Number(args[2] ?? 0)
+          if (
+            !Number.isFinite(dx) ||
+            !Number.isFinite(dy) ||
+            Math.abs(dx) > 2000 ||
+            Math.abs(dy) > 2000 ||
+            Math.abs(dx) + Math.abs(dy) < 30
+          ) {
+            // 거의 안 움직이는 끌기는 클릭과 같다 — 클릭 안전장치를 비켜 가지 못하게 30px 미만은 거절
+            return 'failed: bad drag distance'
+          }
+          const blocked = await payRefusal(asId(args[0]))
+          if (blocked) return blocked
+          const point = await pageBridge.rectOf(tab, asId(args[0])).catch(() => null)
+          if (!point) return 'not found: element has no screen position (inside a frame or hidden)'
+          return (await pageBridge.dragHuman(tab, point.x, point.y, dx, dy))
+            ? 'ok'
+            : 'failed: drag not sent'
+        }
         case 'page.clickText': {
           const id = await idOfText(asText(args[0]), asId(args[1]))
           if (id < 0) return `not found: no element with text "${asText(args[0])}"`

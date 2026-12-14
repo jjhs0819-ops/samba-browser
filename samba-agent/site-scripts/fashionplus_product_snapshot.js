@@ -3,7 +3,7 @@ const H='https://www.fashionplus.co.kr'
 const OF=/fashionplus\.co\.kr\/order\/\d+(?:[?#]|$)/
 const num=s=>parseInt(String(s||'').replace(/[^\d]/g,''),10)||0
 const tabId=r=>(String(r).match(/tab (\S+)/)||[])[1]||null
-const lines=async q=>(await page.get(q ? { selector: q } : {})).tree.split('PAGE TEXT')[0].split('\n').filter(l=>/^\[\d+\]/.test(l))
+const lines=async q=>(await page.get(q?{selector:q}:{})).tree.split('PAGE TEXT')[0].split('\n').filter(l=>/^\[\d+\]/.test(l))
 const text=async ()=>((await page.get({})).tree.split('PAGE TEXT:')[1]||'').replace(/\s+/g,' ')
 const norm=s=>String(s||'').toLowerCase().replace(/\[품절\]/g,'').replace(/[\s/·,()_-]+/g,'')
 const dup=s=>String(s||'').replace(/\(([^()]+)\)\s+\1\s*$/i,'($1)')
@@ -11,7 +11,7 @@ const P=args.profile ? { profile: args.profile } : {}
 const sku=String(args.sku||'').trim()
 const want=String(args.size||'').trim()
 const qty=Math.max(1,parseInt(args.qty,10)||1)
-if (!args.keepOrderTabs) for (const x of await tabs.list()) if (OF.test(x.url||'')) { try { await tabs.close(x.id) } catch (e) {} }
+if (!args.keepOrderTabs) for (const x of await tabs.list()) if (OF.test(x.url||'')) {try{await tabs.close(x.id)}catch(e){}}
 let pno=(sku.match(/goods\/detail\/(\d+)/)||[])[1]||(/^\d{6,}$/.test(sku) ? sku : null)
 const url=pno ? `${H}/goods/detail/${pno}` : /^https?:/.test(sku) ? sku : `${H}/search/goods/result?searchWord=${encodeURIComponent(sku)}`
 const tid=tabId(await tabs.open({ ...P,url }))
@@ -19,16 +19,16 @@ if (tid) await tabs.switch(tid)
 if (!pno) {
 await page.waitFor(/goods\/detail\/\d+|검색 결과/,10000)
 const m=(await lines()).map(l=>l.match(/href=\/goods\/detail\/(\d+)/)).find(Boolean)
-if (!m) return { options: [],error: 'no_product',note: 'search no result',product_tab: tid }
+if (!m) return {options:[],error:'no_product',note:'search no result',product_tab:tid}
 pno=m[1]
 await page.click(parseInt((await lines()).find(l=>l.includes('/goods/detail/' + pno)).slice(1)))
 }
 await page.waitFor('바로 구매',10000)
 const product_url=`${H}/goods/detail/${pno}`
 const product_name=String(await page.title()).replace(/\s*-\s*패션플러스\s*$/,'').trim()
-const base={ already_ordered: null,existing_order_no: null,coupons: {},methods: [],cost: null,product_url,product_no: pno,product_name,selected: null,product_tab: tid }
+const base={already_ordered:null,existing_order_no:null,coupons:{},methods:[],cost:null,product_url,product_no:pno,product_name,selected:null,product_tab:tid}
 const t0=await text()
-if (!/로그아웃/.test(t0)&&/로그인/.test(t0)) return { ...base,options: [],error: 'login_required',note: '로그인 안 됨' }
+if (!/로그아웃/.test(t0)&&/로그인/.test(t0)) return {...base,options:[],error:'login_required',note:'로그인 안 됨'}
 const label=s=>String(s).replace(/\s+[\d,]+\s*원?\s*(\(\d+개\))?\s*$/,'').trim()
 let optLines=await lines('.m__option-list li button')
 for(let i=0;i<10&&!optLines.length;i++){await sleep(1000);optLines=await lines('.m__option-list li button')}
@@ -40,11 +40,11 @@ if (!raw) continue
 const t=label(raw)
 if (seen.has(t)) continue
 seen.add(t)
-opts.push({ id: parseInt(l.slice(1)),t,sold: soldIds.has(parseInt(l.slice(1)))||/품절/.test(raw) })
+opts.push({id:parseInt(l.slice(1)),t,sold:soldIds.has(parseInt(l.slice(1)))||/품절/.test(raw)})
 }
 if (!opts.length) {
 const li=((await page.get({ selector: '.m__option-list li' })).tree.split('PAGE TEXT:')[1]||'').replace(/\s+/g,' ').trim()
-const one=li ? label(li.split(/(?<=\))\s+/)[0].split(/\s+\d{1,3}(?:,\d{3})+/)[0].replace(/\s*\(\d+개[^)]*\)/,'')) : ''
+const one=li ? label(li.split(/(?<=\))\s+/)[0].split(/\s+\d{1,3}(?:,\d{3})+/)[0].replace(/\s*\(\d+개[^)]*\)/,'').replace(/^(.+?) \S+ \1( .*)?$/,'$1')) : ''
 if (one) opts.push({ id: -1,t: one,sold: /품절/.test(li) })
 }
 const options=opts.map(o=>o.sold ? o.t + ' [품절]' : o.t)
@@ -74,7 +74,7 @@ await page.click(pick.id)
 await sleep(700)
 if ((await page.idOf(PLUS)) < 0) { await page.click(pick.id); await sleep(700) }
 }
-for (let i=1; i < qty; i++) { const plus=await page.idOf('수량 더하기'); if (plus < 0) break; await page.click(plus); await sleep(300) }
+for(let i=1;i<qty;i++){const plus=await page.idOf('수량 더하기');if(plus<0)break;await page.click(plus);await sleep(300)}
 const buys=(await lines()).filter(l=>/\] button "바로 구매"/.test(l)).map(l=>parseInt(l.slice(1)))
 let buy=-1
 for (const b of buys) { await page.click(b); await sleep(1200); const m0=(await page.get({})).tree.match(/^OVERLAY: "구매할 상품을 선택[^"]*" .*close ids: \[(\d+)/); if (!m0) { buy=b; break } await page.click(parseInt(m0[1])); await sleep(400) }

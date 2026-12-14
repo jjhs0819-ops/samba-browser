@@ -852,7 +852,8 @@ def money_choice(info: dict[str, object]) -> dict[str, object] | None:
 # 규칙 ④(사용자 2026-12-11): 무신사머니가 모자라면 무신사페이 × 넥슨 현대카드. 끝자리는 설정값(비우면 ④ 끔).
 # 무신사페이 카드 줄에는 '현대카드 (250*)' 처럼 끝자리 하나가 가려져 보인다 — 이름이 정확히 '현대카드'이고
 # 앞 세 자리가 맞으면 그 카드다('무신사 현대카드 (3104)' 는 이름이 달라 아니다).
-# 카드 슬라이드는 끌어 넘기는 방식뿐이라 로봇이 옮길 수 없다(실기 2026-12-11) — 맨 앞(기본) 카드일 때만 쓴다.
+# 맨 앞 카드 = 마지막으로 결제한 카드라 타일 결제(농협 등) 뒤엔 넥슨이 뒤로 밀린다(실기 2026-12-14, 확인필요 쌓임).
+# 카드 줄은 끌어 넘기기로만 넘어가 앱의 진짜 마우스 끌기(page.drag)로 넥슨 카드를 맨 앞에 옮긴 뒤 쓴다.
 FALLBACK_CARD_ENV = 'SAMBA_MUSINSA_FALLBACK_CARD'
 FALLBACK_CARD_DEFAULT = '2503'
 FALLBACK_CARD_NAME = '현대카드'
@@ -867,6 +868,11 @@ def fallback_card_last4() -> str:
 def fallback_card_key(last4: str) -> str:
     """결제 직전 화면 카드 대조 글자 — '현대카드 (250'. 가려진 넷째 자리는 빼고 본다."""
     return f'{FALLBACK_CARD_NAME} ({last4[:3]}'
+
+
+def fallback_card_label(last4: str) -> str:
+    """카드 줄에 보이는 ④ 카드 글자 — '현대카드 (250*)'. 끌어 넘길 목표를 찾을 때 쓴다."""
+    return f'{FALLBACK_CARD_NAME} ({last4[:3]}*)'
 
 
 def is_fallback_card(card: str, last4: str) -> bool:
@@ -904,6 +910,8 @@ def fallback_card_choice(info: dict[str, object], last4: str) -> tuple[dict[str,
         'billed_discount': 0.0,
         'reward': _as_float(pay.get('reward')),
         'tile': None,
+        # 원가 = 실제 결제 금액(사장님 2026-12-14) — 기록·검증이 현대카드 2.7% 계수를 곱해 견적과 어긋났다(16건 확인필요)
+        'paid_is_cost': True,
         'why': f'무신사머니 부족 → 넥슨 현대카드({clean_pay_card_name(active)})',
     }, ''
 
@@ -1080,6 +1088,17 @@ def strict_option_key(text: str | None) -> str:
 _OPTION_PRICE_TAIL_RE = re.compile(r'(?:\s+\d{1,3}(?:,\d{3})+\s*원?|\s*\[남은수량[^\]]*\]|\s*\(\d+개\))+\s*$')
 
 
+# 주문 옵션 끝의 단일 사이즈 표기(' Free') — 마켓 옵션이 '사이즈 + Free' 로 묶여 등록된 상품(실기 2026-12-14 패플
+# 20261214850B4D: 주문 'J3/220 Free' ↔ 선택지 'J3/220'). 끝에 떨어진 낱말일 때만 뗀다('FREE W8' 같은 앞 머리는 그대로)
+_FREE_TAIL_RE = re.compile(r'^(.*\S)\s+free$', re.IGNORECASE)
+
+
+def strict_free_tail_key(wanted: str | None) -> str:
+    """주문 옵션 끝 ' Free' 를 뗀 정확 일치 키. 끝이 Free 가 아니면 빈 문자열."""
+    m = _FREE_TAIL_RE.match(unicodedata.normalize('NFKC', wanted or '').strip())
+    return strict_option_key(m.group(1)) if m else ''
+
+
 def strict_matching_options(options: list[str], wanted: str | None) -> list[str]:
     """품절 아닌 선택지 중 주문 옵션과 정확히 같은 것(strict_option_key 일치)만. 주문 옵션이 없으면 전부.
 
@@ -1093,6 +1112,12 @@ def strict_matching_options(options: list[str], wanted: str | None) -> list[str]
     exact = [o for o in live if key and strict_option_key(o) == key]
     if exact:
         return exact
+    bare = strict_free_tail_key(wanted)
+    if bare and not any('free' in strict_option_key(o) for o in options):
+        # 선택지에 Free 표기가 없을 때만 — 끝 ' Free' 를 떼고 정확히 같은 하나
+        one = [o for o in live if strict_option_key(o) == bare]
+        if len(one) == 1:
+            return one
     w = _STRICT_PREFIX_RE.sub('', unicodedata.normalize('NFKC', wanted)).split()
     if len(w) < 2:
         return []
@@ -3494,6 +3519,36 @@ class BuyerAgent(AgentBase):
             payload={'cost': cost, 'margin_pct': margin, 'account': account, 'card': why},
         )
 
+    def _swipe_fallback_card(
+        self, run: Callable[..., dict[str, object]], info: dict[str, object], last4: str, why_not: str
+    ) -> tuple[dict[str, object] | None, str]:
+        """④ 맨 앞 카드가 넥슨이 아니면 카드 줄을 끌어 넥슨 카드를 맨 앞에 두고 다시 고른다(2026-12-14).
+
+        못 옮기면 (None, 원래 이유 + 끌기 결과) — 사람에게 넘긴다. 금액은 끈 뒤 다시 읽은 값으로 본다.
+        """
+        pay = info.get('pay')
+        assert isinstance(pay, dict)
+        if is_fallback_card(str(pay.get('active_card') or ''), last4):
+            return None, why_not
+        label = fallback_card_label(last4)
+        self.note('결제 규칙', mask_text(f'맨 앞 카드 {pay.get("active_card") or "모름"} — {label} 로 끌어 넘김'))
+        try:
+            r = run('swipe', card=label)
+        except AgentFailure as e:
+            return None, f'{why_not}; 끌어 넘기기 실패({e.reason[:60]})'
+        if not r.get('ok'):
+            return None, f'{why_not}; 끌어 넘기기 실패({r.get("note") or r.get("active")})'
+        moved = {
+            **info,
+            'pay': {
+                **pay,
+                'active_card': r.get('active'),
+                'cost': r.get('cost') or pay.get('cost'),
+                'reward': r.get('reward') if r.get('cost') else pay.get('reward'),
+            },
+        }
+        return fallback_card_choice(moved, last4)
+
     def _apply_pay_rule(self, a: Assignment, account: str, snap: dict[str, object]) -> bool:
         """사용자 결제 규칙(2026-10-22)으로 수단·카드를 정한다. 정했으면 True. 주문서를 못 읽었을 때만 False(기존 최저 견적).
 
@@ -3581,7 +3636,10 @@ class BuyerAgent(AgentBase):
                 balance = _as_float(money.get('balance')) if isinstance(money, dict) else 0.0
                 cost = _as_float(money.get('cost')) if isinstance(money, dict) else 0.0
                 # ④ 머니가 모자라면 무신사페이 × 넥슨 현대카드(사용자 2026-12-11). 마진은 아래 공통 검사가 본다
-                chosen, why_not = fallback_card_choice(info, fallback_card_last4())
+                last4 = fallback_card_last4()
+                chosen, why_not = fallback_card_choice(info, last4)
+                if chosen is None and last4 and isinstance(info.get('pay'), dict):
+                    chosen, why_not = self._swipe_fallback_card(run, info, last4, why_not)
                 if chosen is None:
                     self._stop_if_margin_short(a, account, snap, cost or base, '무신사머니 결제 가정')
                     raise AgentFailure(
@@ -3601,6 +3659,7 @@ class BuyerAgent(AgentBase):
         snap['pay_card'] = chosen['card']
         snap['pay_card_name'] = chosen['card']
         snap['pay_tile'] = chosen['tile']
+        snap['paid_is_cost'] = bool(chosen.get('paid_is_cost'))
         snap['billed_discount'] = chosen['billed_discount']
         snap['reward'] = chosen['reward']
         self.note(
@@ -3695,7 +3754,8 @@ class BuyerAgent(AgentBase):
         if source_of(self.spec.name).strict_option:
             # 주문서에 담긴 옵션이 주문 옵션과 정확히 같아야 한다(부분 포함·사이즈 숫자 겹침으로 통과시키지 않는다)
             key = strict_option_key(selected)
-            return bool(key) and key == strict_option_key(wanted)
+            # 끝 ' Free' 만 다른 것은 같은 옵션(strict_free_tail_key — 선택지 고를 때와 같은 규칙)
+            return bool(key) and key in {strict_option_key(wanted), strict_free_tail_key(wanted)}
         # 하네스가 매칭해 스크립트에 넘긴 선택지 글자(옵션 재선택)가 주문서에 그대로 담겼으면 같은 옵션이다
         picked = getattr(self, '_reselected', {}).get(wanted)
         if picked and ''.join(picked.split()).lower() in ''.join(selected.split()).lower():
@@ -4960,7 +5020,8 @@ class BuyerAgent(AgentBase):
                     else {}
                 ),
                 # 원가 = 실결제액 소싱처(롯데온) — 기록·검증의 결제 뒤 재계산(billed_cost)도 카드 계수를 곱지 않게
-                **({'paid_is_cost': True} if source_of(self.spec.name).paid_is_cost else {}),
+                # 무신사 ④ 넥슨 현대카드 결제도 실결제액이 원가다(사장님 2026-12-14)
+                **({'paid_is_cost': True} if source_of(self.spec.name).paid_is_cost or snap.get('paid_is_cost') else {}),
                 # 네이버페이 결제창 안 카드 선택 순서(롯데온 '즉시할인 없음' 건, 2026-10-16)
                 **(
                     {'pay_card_candidates': list(snap['pay_card_candidates'])}  # type: ignore[arg-type]

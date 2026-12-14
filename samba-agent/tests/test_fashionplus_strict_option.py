@@ -160,3 +160,24 @@ def test_주소_시군구_대조는_개편된_구_이름도_같게_본다() -> N
         {'name': '홍길동', 'address': '인천 제물포구 샘플로 31'},
     )
     assert not shipping_matches(want, {'name': '홍길동', 'address': '인천 남동구 샘플로 31'})
+
+
+def test_주문_옵션_끝_Free는_떼고_정확일치() -> None:
+    # 실기 2026-12-14 패플 20261214850B4D: 주문 'J3/220 Free' ↔ 선택지 'J3/220' 에서 멈췄다
+    options = ['C11/175', 'C12/180', 'C13/190', 'J1/200', 'J2/210', 'J3/220']
+    assert strict_matching_options(options, 'J3/220 Free') == ['J3/220']
+    assert strict_matching_options(options, 'J3/220 FREE') == ['J3/220']
+    # 끝 Free 를 떼도 글자가 하나라도 다르면 안 산다
+    assert strict_matching_options(options, 'J3/230 Free') == []
+    # 품절이면 안 산다
+    assert strict_matching_options(['J3/220 [품절]', 'J2/210'], 'J3/220 Free') == []
+    # 선택지에 Free 표기가 있으면 떼지 않는다(그 표기끼리 정확히 맞아야 한다)
+    assert strict_matching_options(['J3/220 FREE', 'J3/220'], 'J3/220 Free') == ['J3/220 FREE']
+    assert strict_matching_options(['J3/220 W', 'J3/220 FREE'], 'J3/220 Free') == ['J3/220 FREE']
+    # 앞머리 FREE 는 그대로(옛 'FREE W8' ↔ 'FREE W7' 사고)
+    assert strict_matching_options(['FREE W7'], 'FREE W8') == []
+
+
+def test_주문서_되읽기도_끝_Free_허용(buyer) -> None:
+    assert buyer._selected_matches('J3/220', 'J3/220 Free')
+    assert not buyer._selected_matches('J3/210', 'J3/220 Free')

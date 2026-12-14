@@ -108,6 +108,8 @@ const BOOTSTRAP = `(() => {
     idOfRowCell: (id, index) => invoke('page.idOfRowCell', [id, index || 0]),
     // 합성 클릭을 무시하는 요소(커스텀 드롭다운 등)를 요소 가운데 좌표로 진짜 마우스 클릭한다(실기: 렉스몬드 옵션)
     clickNative: (id) => invoke('page.clickNative', [id]),
+    // 요소 가운데에서 진짜 마우스로 (dx,dy) 픽셀 끌어 넘긴다 — 끌기로만 넘어가는 슬라이드용(무신사페이 카드 줄)
+    drag: (id, dx, dy) => invoke('page.drag', [id, dx, dy || 0]),
     dismissOverlay: () => invoke('page.dismissOverlay', []),
     // 라벨 글자로 체크박스를 켠다(숨은 동의 칸 포함) — checked·already·not-found·failed
     check: (text) => invoke('page.check', [text]),

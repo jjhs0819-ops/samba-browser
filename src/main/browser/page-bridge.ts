@@ -892,6 +892,60 @@ export const pageBridge = {
     if (isAutomation()) return withAutomationInput(wc, () => pageBridge.clickHumanNow(tab, x, y))
     return pageBridge.clickHumanNow(tab, x, y)
   },
+  /**
+   * 진짜 마우스로 끌어 넘긴다 — (x,y) 에서 누르고 (dx,dy) 만큼 여러 번 나눠 옮긴 뒤 뗀다.
+   * 끌기로만 넘어가는 슬라이드(무신사페이 카드 줄, 2026-12-14)를 넘길 때 쓴다. 클릭·합성 이벤트로는 안 넘어갔다
+   */
+  dragHuman: async (tab: Tab, x: number, y: number, dx: number, dy: number): Promise<boolean> => {
+    const wc = tab.view.webContents
+    if (wc.isDestroyed()) return false
+    if (automationBlocked(wc)) return false
+    if (isAutomation()) {
+      return withAutomationInput(wc, () => pageBridge.dragHumanNow(tab, x, y, dx, dy))
+    }
+    return pageBridge.dragHumanNow(tab, x, y, dx, dy)
+  },
+  /** dragHuman 본문(가드 뒤) */
+  dragHumanNow: async (
+    tab: Tab,
+    x: number,
+    y: number,
+    dx: number,
+    dy: number
+  ): Promise<boolean> => {
+    const wc = tab.view.webContents
+    if (wc.isDestroyed()) return false
+    const nums = [x, y, dx, dy]
+    if (!nums.every(Number.isFinite) || x < 0 || y < 0) return false
+    const sx = Math.round(x)
+    const sy = Math.round(y)
+    const steps = 12
+    try {
+      wc.sendInputEvent({ type: 'mouseMove', x: sx, y: sy })
+      await pause(HUMAN_MOVE_MS)
+      wc.sendInputEvent({ type: 'mouseDown', x: sx, y: sy, button: 'left', clickCount: 1 })
+      await pause(HUMAN_PRESS_MS)
+      for (let i = 1; i <= steps; i++) {
+        const px = Math.max(0, Math.round(sx + (dx * i) / steps))
+        const py = Math.max(0, Math.round(sy + (dy * i) / steps))
+        // 누른 채 옮김 — leftbuttondown 이 있어야 페이지가 끌기(buttons=1)로 본다
+        wc.sendInputEvent({
+          type: 'mouseMove',
+          x: px,
+          y: py,
+          button: 'left',
+          modifiers: ['leftbuttondown']
+        })
+        await pause(16)
+      }
+      const ex = Math.max(0, Math.round(sx + dx))
+      const ey = Math.max(0, Math.round(sy + dy))
+      wc.sendInputEvent({ type: 'mouseUp', x: ex, y: ey, button: 'left', clickCount: 1 })
+      return true
+    } catch {
+      return false
+    }
+  },
   /** clickHuman 본문(가드 뒤) */
   clickHumanNow: async (tab: Tab, x: number, y: number): Promise<boolean> => {
     const wc = tab.view.webContents

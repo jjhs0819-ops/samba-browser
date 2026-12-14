@@ -17,6 +17,9 @@ from samba_agent.agents.base import AgentBase, AgentFailure, run_agent, split_pa
 from samba_agent.agents.buyer import (
     DIRECT_CARD_METHODS,
     POINTS_ONLY_METHOD,
+    fallback_card_key,
+    fallback_card_label,
+    fallback_card_last4,
     product_no_of,
     ship_key_shown,
 )
@@ -1457,6 +1460,12 @@ class PayerAgent(AgentBase):
             **({'tab': str(a.handoff.get('order_tab'))} if a.handoff.get('order_tab') else {}),
             **({'pay_card': card} if card else {}),
             **({'tile': tile} if tile else {}),
+            # 넥슨 현대카드(규칙 ④)면 맨 앞 카드가 바뀌어 있어도 스크립트가 끌어 맞춘다(2026-12-14)
+            **(
+                {'card': fallback_card_label(fallback_card_last4())}
+                if card and fallback_card_last4() and card == fallback_card_key(fallback_card_last4())
+                else {}
+            ),
         }
         out = self.json_tool('run_script', name=src.pay_rule_script, args=json.dumps(args, ensure_ascii=False))
         if not out.get('ok'):

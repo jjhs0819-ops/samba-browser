@@ -4,6 +4,7 @@
 // 탭은 args.tab, 없으면 레인에 하나뿐인 무신사 주문서(여럿이면 멈춘다)
 // 반환 read {ok, base_cost, money:{cost,balance,reward,points_used}, pay:{active_card,cost,reward,points_used,hyundai:{discount,remain,billed}}, tiles:[{name,amount}], cards, note}
 // 반환 tile {ok, tile, usable, method, card, applied, cost, before, reward, note}
+// mode 'swipe'(2026-12-14): 카드 줄을 진짜 마우스로 끌어 args.card('현대카드 (250*)')를 맨 앞에. 반환 {ok, active, cost, reward, points_used, note}
 const nz = s => String(s || '').replace(/\s+/g, ' ').trim()
 const num = s => parseInt(String(s || '').replace(/[^\d]/g, ''), 10) || 0
 const OF = /musinsa\.com\/order\/order-form/
@@ -26,6 +27,21 @@ const read = async () => {
 }
 const active = async () => nz((await get({ selector: '[class*=swiper-slide-active]' })).split('PAGE TEXT:')[1])
 const cardName = s => nz(String(s || '').replace(/할인 적용 중/g, ' ').replace(/(신용카드|체크카드).*$/, ''))
+const xOf = async nm => { const id = await page.idOfExact(nm, 0); const m = id < 0 ? null : String(await page.ancestorsOf(id)).match(/^\S+ (-?\d+),/); return m ? +m[1] : null }
+// 맨 앞 카드=마지막 결제 카드. 클릭으론 안 넘어가 끌어 넘긴다
+const swipeTo = async lab => {
+  const key = lab.replace(/\*?\)$/, '')
+  for (let i = 0; i < 12; i++) {
+    const ac = cardName(await active())
+    if (ac.startsWith(key)) return ac
+    const tx = await xOf(lab), ax = await xOf(ac)
+    if (tx === null || ax === null || tx === ax) return null
+    const r = await page.drag(await page.idOfExact(ac, 0), tx > ax ? -300 : 300, 0)
+    if (r !== 'ok') { notes.push('drag ' + r); return null }
+    await sleep(900)
+  }
+  return null
+}
 const radioOf = (tree, nm) => { const l = tree.split('\n').find(x => /^\[\d+\] radio "/.test(x) && x.includes('] radio "' + nm)); return l ? parseInt(l.slice(1)) : 0 }
 const radio = async nm => radioOf(await get({ interactive: 1 }), nm) || radioOf(String(await page.find(nm)), nm)
 const pick = async nm => {
@@ -95,13 +111,15 @@ if (args.mode === 'tile') {
   const ac = await active()
   out.applied = /할인 적용 중/.test(secOf(r.tx))
   if (out.method === '무신사페이') out.card = cardName(ac) || null
-  // 적용 판정은 '누르기 전과 달라졌는가'로만 본다 — 앞서 켠 농협 할인의 '할인 적용 중' 글자가 남아 있으면 비활성 카카오
-  // 타일도 적용된 것으로 오판했다(실기 2026-10-12 23:48, 3건 pay_rule_stop)
-  // 결제수단만 바뀌고 금액이 그대로면 적용 안 된 것이다 — 비활성 카카오 타일도 누르면 카카오페이로 수단만 바뀐다
-  // (실기 2026-10-13 10:49 여성 패딩: 수단 변경을 적용으로 보고 멈춤). 금액이 실제로 내려가야 적용이다
+  // 적용 = 누르기 전보다 금액이 실제로 내려감(남은 '할인 적용 중' 글자·수단만 바뀐 것은 오판, 실기 10-12·10-13)
   out.usable = (r.cost > 0 && before.cost > 0 && r.cost < before.cost) || (out.applied && !beforeApplied && out.method === '무신사페이')
   out.ok = true
   return out
+}
+if (args.mode === 'swipe') {
+  if (!(await txt()).includes('무신사페이 결제') && !(await pick('무신사페이'))) return { ok: false, note: '무신사페이 선택 실패' }
+  const ac = await swipeTo(nz(args.card)), r = await read()
+  return { ok: !!ac, active: ac || cardName(await active()), cost: r.cost, reward: r.reward, points_used: r.points_used, note: ac ? null : notes.join('; ') || 'card not reached' }
 }
 if (args.mode === 'select') {
   // 결제 직전: 무신사페이를 고르고, 타일이 있으면 그 즉시할인이 적용된 카드인지 맞춘다(결제하기는 누르지 않는다)
@@ -116,6 +134,8 @@ if (args.mode === 'select') {
     await sleep(1500)
     ac = await active()
   }
+  // 결제 직전에 맨 앞 카드가 바뀌어 있으면 다시 끌어 맞춘다(args.card = 화면 글자 '현대카드 (250*)')
+  if (args.card && !ac.includes(nz(args.pay_card))) ac = (await swipeTo(nz(args.card))) || ac
   out.active = ac
   out.applied = /할인 적용 중/.test(ac)
   out.ok = !!ac && (!args.pay_card || ac.includes(nz(args.pay_card))) && (!args.tile || out.applied)
