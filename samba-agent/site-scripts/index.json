@@ -957,6 +957,15 @@
     ]
   },
   {
+    "name": "musinsa_card_swipe",
+    "host": "musinsa.com",
+    "description": "무신사 주문서 무신사페이 카드 줄을 진짜 마우스로 끌어 card(예: '현대카드 (250*)')를 맨 앞(선택된 카드)에 둔다(2026-12-14). 결제하기는 누르지 않는다. 반환 {ok, active, cost, moves, note}",
+    "params": [
+      "tab — 주문서 탭 id",
+      "card — 카드 줄에 보이는 카드 글자"
+    ]
+  },
+  {
     "name": "musinsa_pay_rule",
     "host": "musinsa.com",
     "description": "무신사 결제 규칙(2026-10-12): read=무신사머니·무신사페이 기본카드·무신사 현대카드 청구할인/잔여한도/청구예상·즉시할인 타일, tile=타일 적용 여부, select=결제 직전 카드·타일 맞추기. 결제하기는 누르지 않는다.",

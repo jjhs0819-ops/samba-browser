@@ -857,6 +857,8 @@ def money_choice(info: dict[str, object]) -> dict[str, object] | None:
 FALLBACK_CARD_ENV = 'SAMBA_MUSINSA_FALLBACK_CARD'
 FALLBACK_CARD_DEFAULT = '2503'
 FALLBACK_CARD_NAME = '현대카드'
+# 카드 줄을 끌어 넘기는 앱 저장 스크립트(site-scripts/musinsa_card_swipe.js)
+CARD_SWIPE_SCRIPT = 'musinsa_card_swipe'
 
 
 def fallback_card_last4() -> str:
@@ -3520,7 +3522,7 @@ class BuyerAgent(AgentBase):
         )
 
     def _swipe_fallback_card(
-        self, run: Callable[..., dict[str, object]], info: dict[str, object], last4: str, why_not: str
+        self, account: str, tab: str | None, info: dict[str, object], last4: str, why_not: str
     ) -> tuple[dict[str, object] | None, str]:
         """④ 맨 앞 카드가 넥슨이 아니면 카드 줄을 끌어 넥슨 카드를 맨 앞에 두고 다시 고른다(2026-12-14).
 
@@ -3532,8 +3534,9 @@ class BuyerAgent(AgentBase):
             return None, why_not
         label = fallback_card_label(last4)
         self.note('결제 규칙', mask_text(f'맨 앞 카드 {pay.get("active_card") or "모름"} — {label} 로 끌어 넘김'))
+        args = {'profile': account, 'card': label, **({'tab': tab} if tab else {})}
         try:
-            r = run('swipe', card=label)
+            r = self.json_tool('run_script', name=CARD_SWIPE_SCRIPT, args=json.dumps(args, ensure_ascii=False))
         except AgentFailure as e:
             return None, f'{why_not}; 끌어 넘기기 실패({e.reason[:60]})'
         if not r.get('ok'):
@@ -3544,7 +3547,6 @@ class BuyerAgent(AgentBase):
                 **pay,
                 'active_card': r.get('active'),
                 'cost': r.get('cost') or pay.get('cost'),
-                'reward': r.get('reward') if r.get('cost') else pay.get('reward'),
             },
         }
         return fallback_card_choice(moved, last4)
@@ -3639,7 +3641,7 @@ class BuyerAgent(AgentBase):
                 last4 = fallback_card_last4()
                 chosen, why_not = fallback_card_choice(info, last4)
                 if chosen is None and last4 and isinstance(info.get('pay'), dict):
-                    chosen, why_not = self._swipe_fallback_card(run, info, last4, why_not)
+                    chosen, why_not = self._swipe_fallback_card(account, tab, info, last4, why_not)
                 if chosen is None:
                     self._stop_if_margin_short(a, account, snap, cost or base, '무신사머니 결제 가정')
                     raise AgentFailure(

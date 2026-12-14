@@ -15,6 +15,7 @@ from urllib.parse import urlparse, urlsplit
 from samba_agent import local_aliases
 from samba_agent.agents.base import AgentBase, AgentFailure, run_agent, split_page_dialogs
 from samba_agent.agents.buyer import (
+    CARD_SWIPE_SCRIPT,
     DIRECT_CARD_METHODS,
     POINTS_ONLY_METHOD,
     fallback_card_key,
@@ -1455,17 +1456,26 @@ class PayerAgent(AgentBase):
         src = default_sources().by_id(str(a.handoff.get('buy_source') or a.order.source or ''))
         if src is None or not src.pay_rule:
             return
+        tab_arg = {'tab': str(a.handoff.get('order_tab'))} if a.handoff.get('order_tab') else {}
+        last4 = fallback_card_last4()
+        if card and last4 and card == fallback_card_key(last4):
+            # 넥슨 현대카드(규칙 ④) — 승인 대기 중 맨 앞 카드가 바뀌었어도 카드 줄을 끌어 다시 맞춘다(2026-12-14)
+            sw = self.json_tool(
+                'run_script',
+                name=CARD_SWIPE_SCRIPT,
+                args=json.dumps({**tab_arg, 'card': fallback_card_label(last4)}, ensure_ascii=False),
+            )
+            if not sw.get('ok'):
+                raise AgentFailure(
+                    'needs_human',
+                    mask_text(f'넥슨 현대카드를 맨 앞으로 못 옮겼다 — 결제 안 함: {sw.get("active") or ""} {sw.get("note") or ""}'),
+                    FailReason.CARD_MISSING,
+                )
         args = {
             'mode': 'select',
-            **({'tab': str(a.handoff.get('order_tab'))} if a.handoff.get('order_tab') else {}),
+            **tab_arg,
             **({'pay_card': card} if card else {}),
             **({'tile': tile} if tile else {}),
-            # 넥슨 현대카드(규칙 ④)면 맨 앞 카드가 바뀌어 있어도 스크립트가 끌어 맞춘다(2026-12-14)
-            **(
-                {'card': fallback_card_label(fallback_card_last4())}
-                if card and fallback_card_last4() and card == fallback_card_key(fallback_card_last4())
-                else {}
-            ),
         }
         out = self.json_tool('run_script', name=src.pay_rule_script, args=json.dumps(args, ensure_ascii=False))
         if not out.get('ok'):

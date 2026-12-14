@@ -229,7 +229,7 @@ def _mock(
             return _page(_json.dumps(read, ensure_ascii=False))
         if name == 'musinsa_pay_rule' and args.get('mode') == 'tile':
             return _page(_json.dumps(tiles.get(args['tile'], {'ok': True, 'usable': False}), ensure_ascii=False))
-        if name == 'musinsa_pay_rule' and args.get('mode') == 'swipe':
+        if name == 'musinsa_card_swipe':
             # 기본: 넥슨 카드가 카드 줄에 없어 못 옮김
             return _page(_json.dumps(swipe or {'ok': False, 'note': 'card not reached'}, ensure_ascii=False))
         raise AssertionError(f'예상치 못한 run_script: {name} {args}')
@@ -628,7 +628,7 @@ def test_맨_앞_카드가_넥슨이_아니면_사람에게(musinsa, monkeypatch
         musinsa._apply_payment_quotes(_a(), 'buy-1', _snap())
     assert e.value.fail_reason is FailReason.MONEY_INSUFFICIENT
     assert '넥슨 현대카드' in e.value.reason and 'NH카드' in e.value.reason and 'card not reached' in e.value.reason
-    assert [args.get('card') for _n, args in calls if args.get('mode') == 'swipe'] == ['현대카드 (250*)']
+    assert [args.get('card') for n, args in calls if n == 'musinsa_card_swipe'] == ['현대카드 (250*)']
 
 
 @respx.mock
@@ -636,7 +636,7 @@ def test_맨_앞_카드가_농협이면_넥슨으로_끌어_넘겨_결제(musins
     # 실기 2026-12-14: 로봇이 농협 타일로 결제한 뒤 맨 앞 카드가 NH 가 되어 ④ 가 전부 확인필요로 쌓였다
     monkeypatch.delenv('SAMBA_MUSINSA_FALLBACK_CARD', raising=False)
     calls: list = []
-    moved = {'ok': True, 'active': '현대카드 (250*)', 'cost': 76300, 'reward': 600, 'points_used': 0, 'note': None}
+    moved = {'ok': True, 'active': '현대카드 (250*)', 'cost': 76300, 'moves': 2, 'note': None}
     _mock(_nexon_read(active='NH카드 (275*)'), {}, calls, swipe=moved)
     snap = _snap()
     musinsa._apply_payment_quotes(_a(), 'buy-1', snap)

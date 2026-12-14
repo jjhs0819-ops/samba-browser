@@ -2125,8 +2125,22 @@ def test_넥슨_현대카드_결제는_결제_직전에_카드를_끌어_맞추�
     agent.evidence = []
     nexon = assignment(reg, dry_run=False, handoff={'buy_source': 'MUSINSA', 'pay_card_name': '현대카드 (250', 'order_tab': 'T1'})
     agent._select_pay_card(nexon)
-    assert seen[-1] == {'mode': 'select', 'tab': 'T1', 'pay_card': '현대카드 (250', 'card': '현대카드 (250*)'}
+    assert seen == [{'tab': 'T1', 'card': '현대카드 (250*)'}, {'mode': 'select', 'tab': 'T1', 'pay_card': '현대카드 (250'}]
     # 다른 카드(무신사 현대카드)는 끌지 않는다
+    seen.clear()
     other = assignment(reg, dry_run=False, handoff={'buy_source': 'MUSINSA', 'pay_card_name': '무신사 현대카드', 'order_tab': 'T1'})
     agent._select_pay_card(other)
-    assert 'card' not in seen[-1]
+    assert seen == [{'mode': 'select', 'tab': 'T1', 'pay_card': '무신사 현대카드'}]
+
+
+@respx.mock
+def test_넥슨_카드를_못_옮기면_결제하지_않는다(reg, monkeypatch):
+    monkeypatch.delenv('SAMBA_MUSINSA_FALLBACK_CARD', raising=False)
+    respx.post(f'{URL}/tool/run_script').mock(return_value=page(json.dumps({'ok': False, 'active': 'NH카드 (275*)', 'note': 'card not reached'}, ensure_ascii=False)))
+    respx.post(f'{URL}/tool/progress').mock(return_value=page('ok'))
+    agent = _payer_agent(reg)
+    agent.evidence = []
+    nexon = assignment(reg, dry_run=False, handoff={'buy_source': 'MUSINSA', 'pay_card_name': '현대카드 (250', 'order_tab': 'T1'})
+    with pytest.raises(AgentFailure) as e:
+        agent._select_pay_card(nexon)
+    assert e.value.fail_reason is FailReason.CARD_MISSING
