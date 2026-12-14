@@ -80,7 +80,7 @@ export function isLhDryRun(args: Pick<LhExtendArgs, 'dry_run' | 'mode'>): boolea
 export const LH_EXTEND_FN = `async function lhExtend(cfg) {
   const RS = '\\u001e', US = '\\u001f', NUL = '\\u0003'
   // [12-14] 새 시스템은 partners.lotteimall.com — 지금 탭과 같은 주소로 보낸다(다른 주소면 쿠키가 안 실린다)
-  const HOST = location.origin
+  const HOST = String((nexacro.getApplication() || {}).gs_BoUrl || location.origin).replace(/\\/$/, '')
   const app = nexacro.getApplication()
   const user = (k) => String(app.gds_User.getColumn(0, k) || '').trim()
   const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -301,7 +301,17 @@ export const LH_FORM_FN = `async function lhForm(cfg) {
       const comps = f.form.components
       if (comps) for (let i = 0; i < comps.length; i++) {
         const c = comps[i]
-        if (c && typeof c.text === 'string' && c.text && typeof c.click === 'function') res.buttons.push(c.name + '=' + c.text)
+        if (c && typeof c.text === 'string' && c.text && typeof c.click === 'function') {
+          res.buttons.push(c.name + '=' + c.text)
+          // 버튼에 걸린 처리 함수 소스(신청 버튼이 무엇을 확인하고 어디로 보내는지)
+          try {
+            const hs = (c.onclick && c.onclick._user_handlers) || []
+            for (let h = 0; h < hs.length; h++) {
+              const fn = hs[h] && (hs[h].handler || hs[h])
+              if (typeof fn === 'function') res.handlers = (res.handlers || []).concat([{ btn: c.name, src: String(fn).slice(0, 15000) }])
+            }
+          } catch (e) {}
+        }
       }
       for (const k of Object.keys(f.form)) {
         try {
@@ -354,11 +364,23 @@ export const LH_FORM_FN = `async function lhForm(cfg) {
   w.alert = (m) => { msgs.push('alert:' + String(m).slice(0, 200)) }
   f.confirm = (m) => { msgs.push('fconfirm:' + String(m).slice(0, 200)); return true }
   f.alert = (m) => { msgs.push('falert:' + String(m).slice(0, 200)) }
+  // 넥사크로 확인창·알림창(cfbo_ConfirmBox·cfbo_AlertBox)은 화면 팝업이라 위 덮개로 안 잡힌다 — 글을 모으고 '예'로 답한다
+  const sc = f.cfbo_ConfirmBox, sa = f.cfbo_AlertBox
+  f.cfbo_ConfirmBox = function (scope, oMsg, cb) {
+    msgs.push('ask:' + String((oMsg && oMsg.msg) || '').slice(0, 200))
+    if (typeof cb === 'function') cb.call(scope || f, 'auto', (scope || f).MB_YES)
+    else if (typeof cb === 'string' && (scope || f)[cb]) (scope || f)[cb]('auto', (scope || f).MB_YES)
+  }
+  f.cfbo_AlertBox = function (scope, oMsg, cb) {
+    msgs.push('say:' + String((oMsg && oMsg.msg) || '').slice(0, 200))
+    if (typeof cb === 'function') cb.call(scope || f, 'auto', 100)
+  }
   try {
     btn.click()
-    await new Promise((r) => setTimeout(r, 6000))
+    await new Promise((r) => setTimeout(r, 8000))
   } finally {
     w.confirm = saved.wc; w.alert = saved.wa; f.confirm = saved.fc; f.alert = saved.fa
+    f.cfbo_ConfirmBox = sc; f.cfbo_AlertBox = sa
   }
   out.result = 'CLICKED'
   out.msgs = msgs
