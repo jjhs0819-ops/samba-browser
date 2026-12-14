@@ -27,7 +27,14 @@ export const lhExtendInputSchema = {
   // 상세사유는 스크립트가 사장님 지정 고정 문구로 넣는다(12-11) — 이 값은 쓰지 않는다
   dtl: z.string().max(200).optional(),
   rqsr_nm: z.string().min(1).max(20),
-  rqsr_cell: z.string().regex(/^0\d{1,2}-?\d{3,4}-?\d{4}$/)
+  rqsr_cell: z.string().regex(/^0\d{1,2}-?\d{3,4}-?\d{4}$/),
+  // [2026-12-14] 새 시스템 — 옛 서버 호출(api)은 경로가 죽어, 열려 있는 [발송약정연장 신청] 창의 넥사크로 값을
+  // 직접 다룬다. inspect = 창 구조 읽기만 / form = 대상 행에 값 넣기(dry_run:false 면 신청 버튼까지)
+  mode: z.enum(['api', 'inspect', 'form']).optional(),
+  ds: z.string().regex(/^[A-Za-z0-9_]{1,60}$/).optional(),
+  sn_col: z.string().regex(/^[A-Za-z0-9_]{1,40}$/).optional(),
+  set: z.record(z.string().regex(/^[A-Za-z0-9_]{1,40}$/), z.string().max(300)).optional(),
+  button: z.string().max(40).optional()
 }
 
 export interface LhExtendArgs {
@@ -39,6 +46,11 @@ export interface LhExtendArgs {
   dtl?: string
   rqsr_nm: string
   rqsr_cell: string
+  mode?: 'api' | 'inspect' | 'form'
+  ds?: string
+  sn_col?: string
+  set?: Record<string, string>
+  button?: string
 }
 
 /** 파트너스 화면 주소인지(다른 사이트 탭에는 스크립트를 넣지 않는다) */
@@ -52,7 +64,9 @@ export function isLhPartnersUrl(url: string): boolean {
 }
 
 /** 드라이런이 기본이다 — 신청은 dry_run:false 를 분명히 줄 때만 */
-export function isLhDryRun(args: Pick<LhExtendArgs, 'dry_run'>): boolean {
+export function isLhDryRun(args: Pick<LhExtendArgs, 'dry_run' | 'mode'>): boolean {
+  // 구조 읽기는 늘 확인만이다
+  if (args.mode === 'inspect') return true
   return args.dry_run !== false
 }
 
@@ -183,6 +197,7 @@ export const LH_EXTEND_FN = `async function lhExtend(cfg) {
 
 /** 페이지에 넣을 스크립트 한 덩어리. 인자는 JSON 으로만 넘긴다(코드에 끼워 넣지 않는다) */
 export function buildLhExtendScript(args: LhExtendArgs): string {
+  if (args.mode === 'inspect' || args.mode === 'form') return buildLhFormScript(args)
   const cfg = {
     sns: args.sns,
     base: args.base ?? {},
@@ -193,4 +208,160 @@ export function buildLhExtendScript(args: LhExtendArgs): string {
     rqsrCell: args.rqsr_cell
   }
   return `(async () => {\n${LH_EXTEND_FN}\nreturn await lhExtend(JSON.parse(${JSON.stringify(JSON.stringify(cfg))}))\n})()`
+}
+
+// ── [2026-12-14] 새 시스템: 열려 있는 [발송약정연장 신청] 창을 넥사크로 값으로 다룬다 ─────────────────────
+// 표 칸(요청 발송약정일·사유·상세사유)은 요소 목록에 안 잡히고 좌표 클릭으로도 입력창이 안 열렸다(12-14 실측).
+// 그래서 창의 데이터셋에 값을 넣고(form), 창의 [신청] 버튼을 넥사크로 click() 으로 누른다.
+// inspect 는 창 구조(데이터셋·칸 이름·코드표·버튼·서버 호출 주소)만 돌려준다 — 고객 이름·연락처·주소 칸은 싣지 않는다.
+export const LH_FORM_FN = `async function lhForm(cfg) {
+  const app = nexacro.getApplication()
+  const forms = []
+  const seen = new Set()
+  const walkForm = (form, path, depth) => {
+    if (!form || depth > 12 || seen.has(form)) return
+    seen.add(form)
+    forms.push({ form, path })
+    const comps = form.components
+    if (comps) for (let i = 0; i < comps.length; i++) {
+      const c = comps[i]
+      if (!c) continue
+      if (c.form) walkForm(c.form, path + '/' + c.name, depth + 1)
+      if (c.tabpages) for (let t = 0; t < c.tabpages.length; t++) {
+        const tp = c.tabpages[t]
+        if (tp && tp.form) walkForm(tp.form, path + '/' + c.name + '#' + t, depth + 1)
+      }
+    }
+  }
+  const walkFrame = (f, path, depth) => {
+    if (!f || depth > 12) return
+    if (f.form) walkForm(f.form, path, depth)
+    const fr = f.frames
+    if (fr) for (let i = 0; i < fr.length; i++) if (fr[i]) walkFrame(fr[i], path + '>' + fr[i].name, depth + 1)
+  }
+  walkFrame(app.mainframe, 'main', 0)
+  try {
+    const ps = nexacro.getPopupFrames ? nexacro.getPopupFrames() : null
+    if (ps) for (let i = 0; i < ps.length; i++) if (ps[i]) walkFrame(ps[i], 'popup:' + ps[i].name, 0)
+  } catch (e) {}
+  try {
+    const pf = app.popupframes
+    if (pf) for (let i = 0; i < pf.length; i++) if (pf[i]) walkFrame(pf[i], 'apopup:' + pf[i].name, 0)
+  } catch (e) {}
+
+  const isDs = (o) => o && typeof o.getColCount === 'function' && typeof o.getRowCount === 'function'
+  const colsOf = (ds) => { const c = []; for (let i = 0; i < ds.getColCount(); i++) c.push(ds.getColID(i)); return c }
+  // 고객 개인정보로 보이는 칸은 값을 싣지 않는다
+  const PII = /NM$|NAME|TEL|CELL|HP|PHON|ADDR|ZIP|POST|EMAIL|MAIL|BIRTH|RCVR|ORDR|CUST_NO|MEM/i
+  const SAFE = (c) => !PII.test(c) || /STAT_NM|CAUS_NM|SCT_NM|GUBUN_NM|CD_NM|REQ_.*NM|DLV.*NM/i.test(c)
+  const rowOf = (ds, r, cols) => { const o = {}; for (const c of cols) if (SAFE(c)) o[c] = String(ds.getColumn(r, c) ?? ''); return o }
+  const dsList = (form) => {
+    const out = []
+    const objs = form.objects
+    if (objs) for (let i = 0; i < objs.length; i++) if (isDs(objs[i])) out.push(objs[i])
+    return out
+  }
+  const target = /REQ_SND|SND_CONTR|WTHD|REQ_CAUS|REQ_DTL/i
+  // 연장 창 = 신청 칸이 있는 데이터셋을 가진 폼(여럿이면 행이 있는 쪽)
+  let host = null, hostDs = null
+  for (const f of forms) {
+    for (const ds of dsList(f.form)) {
+      const cols = colsOf(ds)
+      if ((cfg.ds && ds.name === cfg.ds) || (!cfg.ds && cols.some((c) => target.test(c)))) {
+        if (!hostDs || (ds.getRowCount() > 0 && hostDs.getRowCount() === 0)) { host = f; hostDs = ds }
+      }
+    }
+  }
+  if (cfg.mode === 'inspect') {
+    const res = { forms: forms.length, host: host ? host.path : null, datasets: [], buttons: [], calls: [] }
+    const pick = host ? [host] : forms.filter((f) => dsList(f.form).some((d) => colsOf(d).some((c) => target.test(c))))
+    for (const f of pick) {
+      for (const ds of dsList(f.form)) {
+        const cols = colsOf(ds)
+        const n = ds.getRowCount()
+        const small = cols.length <= 5 && n <= 30
+        const rows = []
+        for (let r = 0; r < Math.min(n, small ? 30 : 3); r++) rows.push(rowOf(ds, r, cols))
+        res.datasets.push({ path: f.path, id: ds.name, cols, rows: n, sample: rows })
+      }
+      const comps = f.form.components
+      if (comps) for (let i = 0; i < comps.length; i++) {
+        const c = comps[i]
+        if (c && typeof c.text === 'string' && c.text && typeof c.click === 'function') res.buttons.push(c.name + '=' + c.text)
+      }
+      for (const k of Object.keys(f.form)) {
+        try {
+          const v = f.form[k]
+          if (typeof v !== 'function') continue
+          const src = String(v)
+          if (!/transaction|\\.lotte|\\.do\\b/.test(src)) continue
+          const urls = (src.match(/["'][^"'\\s]{2,120}\\.(lotte|do)["']/g) || []).slice(0, 6)
+          const svc = (src.match(/transaction\\(\\s*["'][^"']{1,60}["']/g) || []).slice(0, 6)
+          res.calls.push({ fn: k, urls, svc, head: src.slice(0, 600) })
+        } catch (e) {}
+      }
+    }
+    return JSON.stringify(res).slice(0, 60000)
+  }
+
+  // form: 대상 행에 값 넣기
+  if (!hostDs) return JSON.stringify({ result: 'NO_FORM', why: '발송약정연장 창(신청 칸 데이터셋)을 못 찾음 — 창을 먼저 열고 조회' })
+  const snCol = cfg.snCol || 'ORD_DTL_SN'
+  const sn = String(cfg.sns[0])
+  let row = -1
+  for (let r = 0; r < hostDs.getRowCount(); r++) if (String(hostDs.getColumn(r, snCol) ?? '') === sn) { row = r; break }
+  if (row < 0) return JSON.stringify({ result: 'SKIP', why: '창 목록에 그 주문내역일련번호 없음', rows: hostDs.getRowCount() })
+  const today = new Date()
+  const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x }
+  const md = (d) => (d.getMonth() + 1) + '월 ' + d.getDate() + '일'
+  // 고객 안내문(상세사유) — 사장님 지정 문구(12-11), '{NOTICE}' 자리에 무조건 이 글
+  const notice = '예상 배송 일정은 ' + md(today) + '~' + md(addDays(today, 7)) +
+    ' 입니다. 불편을 드려 죄송합니다. 최대한 빠르게 배송이 될 수 있도록 노력하겠습니다. 조금만 더 기다려주시면 감사하겠습니다.'
+  const cols = colsOf(hostDs)
+  const before = rowOf(hostDs, row, cols)
+  const set = cfg.set || {}
+  const missing = Object.keys(set).filter((k) => !cols.includes(k))
+  if (missing.length) return JSON.stringify({ result: 'ERROR', why: '없는 칸: ' + missing.join(',') })
+  hostDs.set_enableevent && hostDs.set_enableevent(true)
+  for (const [k, v] of Object.entries(set)) hostDs.setColumn(row, k, v === '{NOTICE}' ? notice : v)
+  const after = rowOf(hostDs, row, cols)
+  const out = { result: cfg.dryRun ? 'DRY' : 'SET', path: host.path, ds: hostDs.name, row, before, after, notice }
+  if (cfg.dryRun || !cfg.button) return JSON.stringify(out)
+
+  // 신청 버튼 — 창이 띄우는 확인·알림은 자동으로 '확인' 하고 글을 모은다
+  let btn = null
+  const comps = host.form.components
+  if (comps) for (let i = 0; i < comps.length; i++) { const c = comps[i]; if (c && c.text === cfg.button && typeof c.click === 'function') { btn = c; break } }
+  if (!btn) { out.result = 'ERROR'; out.why = '버튼 없음: ' + cfg.button; return JSON.stringify(out) }
+  const msgs = []
+  const w = window, f = host.form
+  const saved = { wc: w.confirm, wa: w.alert, fc: f.confirm, fa: f.alert }
+  w.confirm = (m) => { msgs.push('confirm:' + String(m).slice(0, 200)); return true }
+  w.alert = (m) => { msgs.push('alert:' + String(m).slice(0, 200)) }
+  f.confirm = (m) => { msgs.push('fconfirm:' + String(m).slice(0, 200)); return true }
+  f.alert = (m) => { msgs.push('falert:' + String(m).slice(0, 200)) }
+  try {
+    btn.click()
+    await new Promise((r) => setTimeout(r, 6000))
+  } finally {
+    w.confirm = saved.wc; w.alert = saved.wa; f.confirm = saved.fc; f.alert = saved.fa
+  }
+  out.result = 'CLICKED'
+  out.msgs = msgs
+  out.final = hostDs.getRowCount() > row ? rowOf(hostDs, row, cols) : null
+  return JSON.stringify(out)
+}`
+
+/** 새 시스템용(inspect·form) 페이지 스크립트. 인자는 JSON 으로만 넘긴다 */
+export function buildLhFormScript(args: LhExtendArgs): string {
+  const cfg = {
+    mode: args.mode,
+    sns: args.sns,
+    ds: args.ds ?? '',
+    snCol: args.sn_col ?? '',
+    set: args.set ?? {},
+    button: args.button ?? '',
+    dryRun: isLhDryRun(args)
+  }
+  return `(async () => {\n${LH_FORM_FN}\nreturn await lhForm(JSON.parse(${JSON.stringify(JSON.stringify(cfg))}))\n})()`
 }
