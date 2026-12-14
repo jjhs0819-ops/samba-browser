@@ -249,7 +249,7 @@ def test_GS샵_행은_더현대_롯데온_단방향_비교만_으로_시작한�
     assert gs.cross_mode == 'buy'  # 2026-11-16 사용자: 완전 자동
     assert (gs.cross_min_gap_won, gs.cross_min_gap_pct) == (500, 1.0)
     assert gs.order_detail_link('3483083498') == (
-        'https://www.gsshop.com/ord/dlvcursta/popup/ordDtl.gs?ordNo=3483083498&ecOrdTypCd=S'
+        'https://www.gsshop.com/mygsshop/myOrderDetail.gs?ordNo=3483083498&ordTyp=S'
     )
     lo, hd = srcs.by_id('LOTTEON'), srcs.by_id('TheHyundai')
     assert lo is not None and lo.order_detail_link('2026111310703186') == (
@@ -546,7 +546,7 @@ def test_기록은_실제_구매처_주문상세_주소를_항상_만든다() ->
         'https://www.lotteon.com/p/order/claim/orderDetail?odNo=2026111310703186'
     )
     assert bought_order_url(_a({}), '3483083498') == (
-        'https://www.gsshop.com/ord/dlvcursta/popup/ordDtl.gs?ordNo=3483083498&ecOrdTypCd=S'
+        'https://www.gsshop.com/mygsshop/myOrderDetail.gs?ordNo=3483083498&ordTyp=S'
     )
     assert bought_order_url(_a({}, source='MUSINSA'), '1') is None  # 틀 없는 소싱처는 보내지 않는다
 

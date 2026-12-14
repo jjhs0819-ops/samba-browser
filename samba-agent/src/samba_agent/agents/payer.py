@@ -123,18 +123,19 @@ def payco_card_names(card: str) -> tuple[str, ...]:
             return names
     return ('현대',)
 
+# GS샵 주문서·완료 주소는 2026-11-26 개편으로 /mobile/ordsht/ 아래로 옮겨졌다(옛 /ord/ordsht/ 도 함께 받는다)
 # GS샵 완료 화면 '주문과 결제가 정상적으로 완료되었습니다.'(제목 '주문완료 - GS SHOP', 2026-11-16 실측)
 PAY_SUCCESS_MARKERS = ('결제 완료', '결제완료', '주문완료', '주문 완료', '주문이 완료', '결제가 정상적으로 완료', 'approved')
 # 주문 완료 페이지 주소(무신사 /order/result/…, 롯데온 /order/complete/…, GS샵 /ord/ordsht/ordFsh.gs?ordNo= 등) — 키패드 없이 끝난 결제를 알아보는 데 쓴다
 ORDER_DONE_URL_RE = re.compile(
-    r'/order/(?:result|complete)/\d|orderComplete|order_complete|/order/done|/ord/ordsht/ordFsh\.gs', re.IGNORECASE
+    r'/order/(?:result|complete)/\d|orderComplete|order_complete|/order/done|/(?:ord|mobile)/ordsht/ordFsh\.gs', re.IGNORECASE
 )
 # 결제 실패 확정 화면(GS샵 /ord/ordsht/ordCfmError.gs — '주문/결제가 실패하였습니다.' 사유: 즉시할인 시간 종료 등, 2026-11-16 실측).
 # 돈은 나가지 않았다 — 사유를 남기고 사람에게(재시도는 주문서를 새로 열어야 한다)
-PAY_FAILED_URL_RE = re.compile(r'/ord/ordsht/ordCfmError\.gs', re.IGNORECASE)
+PAY_FAILED_URL_RE = re.compile(r'/(?:ord|mobile)/ordsht/ordCfmError\.gs', re.IGNORECASE)
 PAY_FAILED_MARKERS = ('주문/결제가 실패하였습니다',)
 # 주문 완료 화면 탭 주소(성공 화면 읽기·결제 전부터 떠 있던 완료 화면 거르기)
-DONE_TAB_URL_RE = re.compile(r'order/(?:result|confirmed)|ord/ordsht/ordFsh\.gs')
+DONE_TAB_URL_RE = re.compile(r'order/(?:result|confirmed)|(?:ord|mobile)/ordsht/ordFsh\.gs')
 # _press_keypad 가 키패드 없이 결제 완료 화면을 본 경우 돌려주는 값(앱 응답처럼 'ok' 로 시작한다)
 NO_KEYPAD_PAID = 'ok: paid without keypad (order complete page)'
 # 키패드가 없을 때 주문 완료 화면을 몇 번, 얼마 간격으로 더 볼지
@@ -145,7 +146,7 @@ NO_KEYPAD_DONE_WAIT_MS = 3000
 # 화면에 주문 완료 문구와 주문번호가 함께 있어야 이미 결제된 것으로 본다
 # 29CM 완료 주소는 /order/confirmed/<상세번호>?order_serial=ORD… 다(실기 2026-09-25 무신사머니 결제 근거)
 _PAID_URL_RE = re.compile(
-    r'order/result|order/complete|order-complete|orderComplete|order_complete|order/confirmed|ord/ordsht/ordFsh\.gs'
+    r'order/result|order/complete|order-complete|orderComplete|order_complete|order/confirmed|(?:ord|mobile)/ordsht/ordFsh\.gs'
 )
 _PAID_TEXT = ('주문이 완료', '주문완료', '주문 완료')
 
@@ -891,7 +892,7 @@ RESULT_URL_ORDER_NO_RE = re.compile(
     r'|order/confirmed/[^\s"]*?[?&]order_serial=([A-Za-z0-9-]{6,32})'
     r'|order/complete\?[^\s"]*?\borderNo=([A-Za-z0-9-]{6,32})'
     # GS샵 완료 주소 /ord/ordsht/ordFsh.gs?ordNo=<10자리>&accmExpctAmt=… (2026-11-16 실측)
-    r'|ord/ordsht/ordFsh\.gs\?[^\s"]*?\bordNo=(\d{6,32})'
+    r'|(?:ord|mobile)/ordsht/ordFsh\.gs\?[^\s"]*?\bordNo=(\d{6,32})'
 )
 
 

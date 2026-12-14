@@ -595,7 +595,7 @@
   {
     "name": "gsshop_order_detail",
     "host": "gsshop.com",
-    "description": "GS샵 주문 상세(ordDtl.gs, 읽기만) — 주문번호·상태·결제금액·결제수단 카드·옵션·수량",
+    "description": "GS샵 주문 상세(myOrderDetail.gs, 읽기만) — 주문번호·상태·결제금액·결제수단 카드·옵션·수량",
     "params": [
       "source_order_no",
       "profile"

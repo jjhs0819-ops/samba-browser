@@ -79,28 +79,29 @@ new AsyncFunction('page', 'tabs', 'args', 'sleep', fs.readFileSync(file, 'utf8')
 PAY_ID = 900
 
 
-def _order_state(total: str = '최종 결제금액 | 상품금액 153,300원 | 최종결제금액 약 14% 할인 131,448원') -> dict[str, object]:
+def _order_state(total: str = '결제금액 상품금액 153,300원 할인금액 -21,852원 최종 결제금액 약 14% 131,448 원 결제하기') -> dict[str, object]:
+    # 11-26 개편 주문서(/mobile/ordsht/) — 결제수단 #payment-gspay·#payment-method02, 동의 #order_ok_chk_all,
+    # 금액 #ord-floating, 결제 #btn_order_sheet_payment2, 받는분 #rcvrNm0(글자)
+    npay_off = {'lines': ['[400] clickable "네이버페이"'], 'text': '네이버페이'}
+    base_map = {
+        '#ord-floating': {'text': total},
+        '#btn_order_sheet_payment2': {'lines': [f'[{PAY_ID}] link "131,448 원 결제하기"']},
+        '#rcvrNm0': {'text': '홍길동'},
+        '#payMeanPrsnlOther li.npay': npay_off,
+        '#payMeanPrsnlGsPay': {'lines': ['[100] button "Previous slide"', '[101] button "Next slide"']},
+    }
+    on_map = {**base_map, '#payMeanPrsnlOther li.npay.on': {'lines': ['[400] clickable "네이버페이"'], 'text': '네이버페이'}}
     return {
-        'radios': {
-            'chk-method-gspay': True,
-            'chk-method-other': False,
-            'npayChoice': False,
-            'orderAgreeAll': False,
-            'orderAgree1': False,
-            'orderAgree2': False,
-        },
-        'checks': ['orderAgreeAll', 'orderAgree1', 'orderAgree2'],
+        'radios': {'payment-gspay': True, 'payment-method02': False, 'order_ok_chk_all': False},
+        'checks': ['order_ok_chk_all'],
         'slides': [
             {'t': '5% 즉시할인 132P 적립 롯데카드 (5236) 신용 일시불', 'on': True},
             {'t': '신한카드 (5428) 신용 일시불', 'on': False},
         ],
-        'full_lines': [f'[{PAY_ID}] button "결제하기"'],
+        'full_lines': [f'[{PAY_ID}] link "131,448 원 결제하기"'],
         'full_text': '주문서 작성/결제 블랙(BLK)/100 1개 결제하기',
-        'map': {
-            '.purchase-price': {'text': total},
-            '#btn_order_sheet_payment': {'lines': [f'[{PAY_ID}] button "결제하기"']},
-            '#rcvrNm0': {'lines': ['[300] textbox "받는분" value="홍길동"']},
-        },
+        'map': base_map,
+        'on_click': {'400': {'map': on_map}},
     }
 
 
@@ -176,7 +177,7 @@ def test_결제진입_옵션이_주문서에_없으면_안_누른다(tmp_path: P
 
 @needs_node
 def test_결제진입_네이버페이는_다른결제수단과_npay_를_켠다(tmp_path: Path) -> None:
-    st = _order_state('최종결제금액 약 10% 할인 138,358원')
+    st = _order_state('상품금액 153,300원 최종 결제금액 약 10% 138,358 원 결제하기')
     got = _run(tmp_path, 'checkout_enter_gsshop', st, {'card': '네이버페이', 'dryRun': True})
     assert got['r']['ok'] is True and got['r']['method'] == '네이버페이' and got['r']['total'] == 138358
 
@@ -184,51 +185,83 @@ def test_결제진입_네이버페이는_다른결제수단과_npay_를_켠다(t
 @needs_node
 def test_견적은_GS_Pay_와_네이버페이_두_줄(tmp_path: Path) -> None:
     st = _order_state()
-    st['map']['#total_ord_amt_span'] = {'text': '138,358'}  # type: ignore[index]
     got = _run(tmp_path, 'gsshop_payment_quotes', st, {'tab': 't1'})
     q = got['r']['quotes']
     # 가짜 화면은 수단을 바꿔도 같은 금액 → 동률이면 GS Pay 가 앞(검증된 경로)
     assert [x['method'] for x in q] == ['GS Pay 간편결제', '네이버페이']
     assert q[0]['card'] == '롯데카드(5236)' and q[0]['discount_pct'] == 5
-    assert got['r']['base_cost'] == 138358
+    assert got['r']['base_cost'] == 153300
 
 
 def _product_state(baro: bool = True) -> dict[str, object]:
+    # 11-26 개편 상품화면 — #easy-ord 라디오(name=opt), 품절 옵션은 '재입고알림', 구매하기 버튼
+    radios = ['[31] radio "블랙(BLK)/95 재입고알림" name=opt value="off"', '[32] radio "블랙(BLK)/100" name=opt value="off"']
+    buy = '[20] button "구매하기"'
+    easy = {'lines': radios + [buy], 'text': '블랙(BLK)/95 재입고알림 블랙(BLK)/100 구매하기'}
+    picked = {'lines': radios + ['[40] textbox value="1"', '[41] button "올림"', buy], 'text': '블랙(BLK)/95 재입고알림 블랙(BLK)/100 블랙(BLK)/100 내림 올림 구매하기'}
+    m = {'a.sky-direct-access': {'text': '바로접속 ON' if baro else '바로접속 OFF'}, '#easy-ord': easy}
     return {
         'url': 'https://www.gsshop.com/prd/prd.gs?prdid=1',
         'tabs': [],
-        'full_lines': ['[10] button "바로구매"'],
-        'full_text': '[백화점] 스파이더 플리스 바로구매',
-        'find': {'로그아웃': '[5] link "로그아웃"'},
-        'map': {
-            '#members-link .baroOn, li.baroOn, #wing-baro-on': {'text': '바로접속 ON' if baro else ''},
-            '#ordButtn': {'lines': ['[20] button "바로구매"']},
-            '#prditmidSel a.current': {'lines': ['[30] link "옵션을 선택하세요."']},
-            '#prditmidSel li a': {'lines': ['[31] link "블랙(BLK)/95"', '[32] link "블랙(BLK)/100"']},
-            '#selectedOpt dt': {'text': '블랙(BLK)/100'},
+        'full_lines': [buy],
+        'full_text': '[백화점] 스파이더 플리스 구매하기',
+        'map': m,
+        'on_click': {
+            '32': {'map': {**m, '#easy-ord': picked}},
+            '20': {'url': 'https://www.gsshop.com/mobile/ordsht/ordSht.gs?ec_ord_no=1', 'full_text': 'x 블랙(BLK)/1001개 상품금액 100,000원 최종 결제금액 95,000 원 결제하기'},
         },
     }
 
 
 @needs_node
-def test_스냅샷_옵션이_정확히_안_맞으면_바로구매_안_누른다(tmp_path: Path) -> None:
+def test_스냅샷_옵션이_정확히_안_맞으면_구매하기_안_누른다(tmp_path: Path) -> None:
     got = _run(tmp_path, 'gsshop_product_snapshot', _product_state(), {'sku': '113295', 'size': '블랙(BLK) / 105'})
     assert got['r']['note'].startswith('option not matched')
-    assert got['r']['options'] == ['블랙(BLK)/95', '블랙(BLK)/100']
+    assert got['r']['options'] == ['블랙(BLK)/95(품절)', '블랙(BLK)/100']
     assert 20 not in got['clicks'] and 32 not in got['clicks']
 
 
 @needs_node
-def test_스냅샷_바로접속_OFF_가_안_풀리면_바로구매_안_누른다(tmp_path: Path) -> None:
+def test_스냅샷_재입고알림_옵션은_품절이라_구매하기_안_누른다(tmp_path: Path) -> None:
+    got = _run(tmp_path, 'gsshop_product_snapshot', _product_state(), {'sku': '113295', 'size': '블랙(BLK) / 95'})
+    assert got['r']['note'].startswith('size not available') and '품절' in got['r']['note']
+    assert 20 not in got['clicks']
+
+
+@needs_node
+def test_스냅샷_바로접속_OFF_가_안_풀리면_구매하기_안_누른다(tmp_path: Path) -> None:
     got = _run(tmp_path, 'gsshop_product_snapshot', _product_state(baro=False), {'sku': '113295', 'size': '블랙(BLK) / 100'})
     assert got['r']['error'] == 'baro_off'
     assert 20 not in got['clicks']
 
 
 @needs_node
-def test_스냅샷_옵션_정확일치면_고르고_바로구매(tmp_path: Path) -> None:
+def test_스냅샷_옵션_정확일치면_고르고_구매하기(tmp_path: Path) -> None:
     got = _run(tmp_path, 'gsshop_product_snapshot', _product_state(), {'sku': '113295', 'size': '블랙(BLK) / 100'})
     assert 32 in got['clicks'] and 20 in got['clicks']
+    assert got['r']['cost'] == 95000 and got['r']['selected'] == '블랙(BLK)/100'
+
+
+@needs_node
+def test_스냅샷_품절표시_없이_구매하기도_없으면_품절로_단정하지_않는다(tmp_path: Path) -> None:
+    # 11-25 거짓품절 재발방지 — 화면을 못 읽은 것은 품절이 아니다
+    st = _product_state()
+    st['full_lines'] = ['[1] link "x"']
+    st['full_text'] = '재입고알림'
+    st['map']['#easy-ord'] = {'lines': [], 'text': ''}  # type: ignore[index]
+    got = _run(tmp_path, 'gsshop_product_snapshot', st, {'sku': '113295', 'size': '블랙(BLK) / 100'})
+    assert got['r'].get('sold_out') is not True
+
+
+@needs_node
+def test_배송지확정은_수정모드면_저장하지_않는다(tmp_path: Path) -> None:
+    st = {
+        'full_lines': ['[600071] button "저장 하기"', '[600061] button "주소 변경"', '[600058] textbox "이름" value="홍길동"'],
+        'full_text': '',
+    }
+    got = _run(tmp_path, 'gsshop_confirm_shipping', st, {'name': '홍길동', 'address': '서울 용산구 청파로 292', 'tab': 't1'})
+    assert got['r']['ok'] is False and '수정 모드' in got['r']['note']
+    assert 600071 not in got['clicks']
 
 
 def test_GS결제진입은_결제창_없이_주문완료면_결제된_것으로_돌려준다():

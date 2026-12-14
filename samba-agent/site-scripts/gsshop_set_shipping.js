@@ -1,117 +1,118 @@
-// GS샵 주문서 배송지 입력 — 매번 '새로운주소'로 새로 넣는다(주소록 재사용 안 함).
-// 받는분 → 기본배송지 해제 → 우편번호 팝업에서
-// 도로명+건물번호 정확일치 줄만 → 나머지주소 → '배송지로 등록' → 되읽기.
-// 전화 가운데·끝 칸은 비워 반환(하네스가 업무폰)
-// 시도명은 대조에서 뺀다.
-// args: name, address, address_detail, postal_code, profile, tab
-const OF = /gsshop\.com\/ord\/ordsht\//
+// GS샵 주문서 배송지 입력 — 11-26 개편 주문서(/mobile/ordsht/). '변경'(#dlvpChangeBtn0) → 배송지 목록 iframe →
+// '배송 주소 추가' 폼: 이름 → 주소 찾기(도로명+건물번호 정확일치 줄) → 상세 → '배송지로 등록' → 되읽기.
+// 첫 '배송 주소 추가' 클릭은 앱 클릭 폴백이 폼을 다시 닫는다(실측) → 안 열리면 첫 줄 '수정'을 열었다 닫고 다시 누른다.
+// 수정 모드(버튼 '주소 변경')면 저장하지 않게 멈춘다. 전화 칸은 비워 반환(하네스가 phone-rest 로 채움). 저장은 confirm 이 한다.
+// args: name, address, address_detail, postal_code, tab
+const OF = /gsshop\.com\/(?:ord|mobile)\/ordsht\//i
 const tree = async s => String((await page.get(s ? { selector: s } : {})).tree || '')
 const linesOf = tr => tr.split('PAGE TEXT')[0].replace(/\n(?!\[\d+\])/g, ' ').split('\n').filter(l => /^\[\d+\]/.test(l))
-const textOf = tr => (tr.split('PAGE TEXT:')[1] || '').replace(/\s+/g, ' ').trim()
 const idOf = l => parseInt(String(l).slice(1))
 const valOf = l => ((l || '').match(/value="([^"]*)"/) || [])[1] || ''
 const norm = s => String(s || '').replace(/[\s()·,-]/g, '')
-// 도로명은 '선유로9나길'·'이음5로'처럼 통째로
 const RX = /([가-힣A-Za-z0-9.]*?(?:로|길)(?:\d+(?:번|[가-힣])?길)?)\s*(\d+(?:-\d+)?)(?!\d|-\d|(?:번|[가-힣])?길)/
 const key = s => { const m = String(s || '').replace(/(로|길)\s+(\d+(?:번|[가-힣])?길)/g, '$1$2').match(RX); return m ? m[1] + m[2] : '' }
 const fail = (note, x) => ({ ok: false, note, ...(x || {}) })
 const name = String(args.name || '').trim(), addr0 = String(args.address || '').trim(), det0 = String(args.address_detail || '').trim()
-// 주소에 건물번호가 없고 상세가 번호로 시작하면 번호를 주소로 옮긴다
 const n0 = key(addr0) ? null : det0.match(/^\s*(\d+(?:-\d+)?)\s*,?\s*/)
 const addr = n0 ? `${addr0} ${n0[1]}` : addr0, det = n0 ? (det0.slice(n0[0].length).trim() || n0[1]) : det0
 const zipWant = String(args.postal_code || '').replace(/\D/g, '')
 const wk = key(addr)
 if (!name || !addr) return fail('name/address missing')
 if (!wk) return fail('주소에서 도로명+건물번호를 못 읽음')
-// 시군구(첫 토큰 시도는 뺀다) — 도로명 앞의 '…시/군/구' 토큰
 const toks = addr.split(/\s+/), ri = toks.findIndex(t => /(?:로|길)\d*$/.test(t) || key(t))
 const sgg = toks.slice(1, ri < 0 ? 3 : ri).filter(t => /(시|군|구)$/.test(t))
 const cand = (await tabs.list()).filter(t => OF.test(t.url || '') && (!args.tab || t.id === args.tab))
 if (cand.length !== 1) return fail(cand.length ? 'order form ambiguous' : 'no order tab')
 const tab = cand[0].id
 await tabs.switch(tab)
-const one = async s => linesOf(await tree(s))[0]
 const R = { order_tab: tab }
+// 프레임 요소까지 포함한 전체 줄
+const all = async () => linesOf(await tree())
+const fl = async re => (await all()).filter(l => idOf(l) >= 100000 && re.test(l))
+const has = async q => /^\[\d+\]/m.test(String(await page.find(q)).split('PAGE TEXT')[0].split('INTERACTIVE ELEMENTS:')[1] || '')
+const waitHas = async (q, n) => { for (let i = 0; i < (n || 12); i++) { if (await has(q)) return true; await sleep(400) } return false }
 
-// 1) 새로운주소 → 받는분 → 기본배송지 해제 → 전화(010 확인·비움)
-const nw = linesOf(String(await page.find('새로운주소'))).find(l => /\] \S+ "새로운주소"$/.test(l))
-if (nw) { await page.click(idOf(nw)); await sleep(800) }
-let nameL = await one('#rcvrNm0')
-if (!nameL) return fail('받는분 칸(#rcvrNm0) 없음', R)
-await page.type(idOf(nameL), name, false); await sleep(200)
-const base = async () => (await one('#baseDlvpRegReqFlg0')) || ''
-if (/value="on"/.test(await base())) { const l = (await one('label[for="baseDlvpRegReqFlg0"]')) || (await base()); await page.click(idOf(l)); await sleep(300) }
-if (/value="on"/.test(await base())) return fail('기본 배송지로 등록 해제 못함', R)
-const pre = async () => textOf(await tree('#current_genrlRegonTelno0'))
-if (!/010/.test(await pre())) {
-  const c = await one('#current_genrlRegonTelno0'); if (c) { await page.click(idOf(c)); await sleep(400) }
-  const o = linesOf(await tree('#list_genrlRegonTelno0 li a, #list_genrlRegonTelno0 li')).find(l => /"010"/.test(l))
-  if (o) { await page.click(idOf(o)); await sleep(400) }
-  if (!/010/.test(await pre())) return fail('전화 앞자리 010 아님', R)
+// 1) 배송지 목록 열기
+const chg = linesOf(await tree('#dlvpChangeBtn0'))[0]
+if (!chg) return fail('배송지 변경 버튼(#dlvpChangeBtn0) 없음', R)
+await page.click(idOf(chg))
+if (!(await waitHas('배송 주소 추가', 20))) return fail('배송지 목록 창 안 열림', R)
+await sleep(600)
+const formOpen = async () => (await fl(/\] button "저장 하기"/)).length > 0
+const addBtn = async () => (await fl(/\] button "배송 주소 추가"/))[0]
+// 폼을 한 번 '수정'(기본배송지 아닌 첫 줄)으로 열었다 닫아야 '추가'가 안정적으로 열린다(실측)
+const md = (await fl(/\] link "수정"/))[1] || (await fl(/\] link "수정"/))[0]
+if (md) {
+  await page.click(idOf(md)); await sleep(1200)
+  if (await formOpen()) {
+    const cl = (await fl(/\] button "닫기"/))[0]
+    if (!cl) return fail('수정 폼 닫기 버튼 없음', R)
+    await page.click(idOf(cl)); await sleep(1200)
+    if (await formOpen()) return fail('수정 폼이 안 닫힘 — 저장 안 하고 멈춤', R)
+  }
 }
-const midL = await one('#genrlTxnoTelno0'), lastL = await one('#genrlDtlTelno0')
-if (!midL || !lastL) return fail('전화 칸 없음', R)
-await page.type(idOf(midL), '', false); await page.type(idOf(lastL), '', false)
+let a = null
+for (let k = 0; k < 2 && !(await formOpen()); k++) { a = await addBtn(); if (!a) return fail('배송 주소 추가 버튼 없음', R); await page.click(idOf(a)); await sleep(1200) }
+if (!(await formOpen())) return fail('주소 추가 폼이 안 열림', R)
+if (await has('주소 변경')) return fail('폼이 수정 모드(주소 변경) — 저장 안 하고 멈춤', R)
+const tb = async re => (await fl(new RegExp('\\] textbox ' + re.source)))[0]
+let nameL = await tb(/"이름"/)
+if (!nameL) return fail('이름 칸 없음', R)
+if (valOf(nameL)) return fail('이름 칸이 비어 있지 않음(수정 모드 의심)', R)
+await page.type(idOf(nameL), name, false); await sleep(200)
 
-// 2) 우편번호 찾기 팝업(새 창). 주문서에서 열어야 값이 주문서로 넘어온다
-const before = new Set((await tabs.list()).map(t => t.id))
-const zl = await one('a[href*="search_zip(\'0\')"]')
-if (!zl) return fail('우편번호 찾기 링크 없음', R)
-await page.click(idOf(zl))
-let pop = null
-for (let i = 0; i < 20 && !pop; i++) { await sleep(400); pop = (await tabs.list()).find(t => !before.has(t.id) && /jrzipcode/i.test(t.url || '')) || null }
-if (!pop) return fail('우편번호 팝업 안 뜸', R)
-await tabs.switch(pop.id)
-const done = async note => { try { await tabs.close(pop.id) } catch (e) {} await tabs.switch(tab); return fail(note, R) }
+// 2) 주소 찾기 → 검색 → 정확일치 줄
+const os = (await fl(/\] button "주소 찾기"/))[0]
+if (!os) return fail('주소 찾기 버튼 없음', R)
+await page.click(idOf(os))
 let box = null
-for (let i = 0; i < 12 && !box; i++) { box = linesOf(await tree()).find(l => /\] textbox /.test(l)); if (!box) await sleep(400) }
-if (!box) return done('주소 검색칸 없음')
+for (let i = 0; i < 12 && !box; i++) { box = (await fl(/\] textbox .*name=addrKeyword/))[0]; if (!box) await sleep(400) }
+if (!box) return fail('주소 검색칸 없음', R)
 const m = addr.replace(/(로|길)\s+(\d+(?:번|[가-힣])?길)/g, '$1$2').match(RX)
-await page.type(idOf(box), `${m[1]} ${m[2]}`, false); await sleep(200)
-const sb = linesOf(await tree()).find(l => /\] (button|\S+) "검색"/.test(l) && !/textbox/.test(l))
-if (sb) await page.click(idOf(sb)); else await page.type(idOf(box), `${m[1]} ${m[2]}`, true)
+await page.type(idOf(box), `${m[1]} ${m[2]}`, true); await sleep(300)
 let rows = []
-for (let i = 0; i < 16 && !rows.length; i++) { await sleep(500); rows = linesOf(await tree()).filter(l => /\] link "\d{5} /.test(l)) }
-if (!rows.length) return done('주소 검색 결과 없음')
-let pick = rows.filter(l => { const t = (l.match(/"([^"]*)"/) || [])[1] || ''; return key(t.split('[지번]')[0]) === wk && sgg.every(s => t.includes(s)) })
-if (pick.length > 1 && zipWant) { const z = pick.filter(l => l.includes(`"${zipWant} `)); if (z.length) pick = z }
-if (pick.length > 1 && new Set(pick.map(l => (l.match(/"(\d{5}) /) || [])[1])).size === 1) pick = [pick[0]]
-if (pick.length !== 1) return done(`주소 검색 결과 ${rows.length}건 중 정확일치 ${pick.length}건`)
-const zip = (pick[0].match(/"(\d{5}) /) || [])[1] || null
+const rowRe = /\] \S+ "(?:도로명주소 )?\d{5} /
+for (let i = 0; i < 16 && !rows.length; i++) { await sleep(500); rows = await fl(rowRe) }
+if (!rows.length) {
+  const L = await all(), k = L.findIndex(l => l === box)
+  const sb = L.slice(Math.max(0, k - 3), k).reverse().find(l => /\] button /.test(l) && !/닫기/.test(l))
+  if (sb) { await page.click(idOf(sb)); for (let i = 0; i < 12 && !rows.length; i++) { await sleep(500); rows = await fl(rowRe) } }
+}
+if (!rows.length) return fail('주소 검색 결과 없음', R)
+const tx = l => ((l.match(/"([^"]*)"/) || [])[1] || '').replace(/^도로명주소 /, '').replace(/지번주소 /, '')
+let pick = rows.filter(l => key(tx(l).split('[지번]')[0]) === wk && sgg.every(s => tx(l).includes(s)))
+if (pick.length > 1 && zipWant) { const z = pick.filter(l => tx(l).startsWith(zipWant + ' ')); if (z.length) pick = z }
+if (pick.length > 1 && new Set(pick.map(l => tx(l).slice(0, 5))).size === 1) pick = [pick[0]]
+if (pick.length !== 1) return fail(`주소 검색 결과 ${rows.length}건 중 정확일치 ${pick.length}건`, R)
+const zip = tx(pick[0]).slice(0, 5)
 await page.click(idOf(pick[0]))
 let dBox = null, reg = null
 for (let i = 0; i < 12 && !reg; i++) {
-  await sleep(500); const ls = linesOf(await tree())
-  dBox = ls.find(l => /\] textbox ("나머지주소|.*name=addrd)/.test(l)); reg = ls.find(l => /"배송지로 등록"/.test(l))
+  await sleep(500)
+  reg = (await fl(/\] button "배송지로 등록"/))[0]
+  dBox = (await fl(/\] textbox "상세주소/)).pop()
 }
-if (!dBox || !reg) return done('나머지주소 칸/배송지로 등록 버튼 없음')
-// 상세 끝 참고항목 '(…동, …)'은 고른 도로명에 이미 붙는다 — 겹치지 않게 뗀다
-const ref = det.match(/\s*\(([^)]*)\)\s*$/), detIn = ref && pick[0].includes(ref[1].split(',')[0].trim()) ? det.slice(0, ref.index).trim() : det
+if (!dBox || !reg) return fail('상세주소 칸/배송지로 등록 버튼 없음', R)
+const ref = det.match(/\s*\(([^)]*)\)\s*$/), detIn = ref && tx(pick[0]).includes(ref[1].split(',')[0].trim()) ? det.slice(0, ref.index).trim() : det
 await page.type(idOf(dBox), detIn, false); await sleep(200)
-// 누르는 순간 팝업이 닫혀 클릭 응답이 '응답 없음' 오류로 올 수 있다 — 닫힘 여부로 판정
-try { await page.click(idOf(reg)) } catch (e) {}
-for (let i = 0; i < 15; i++) { await sleep(400); if (!(await tabs.list()).some(t => t.id === pop.id)) break }
-if ((await tabs.list()).some(t => t.id === pop.id)) { const t = textOf(await tree()).slice(0, 60); return done('배송지로 등록 뒤 팝업이 안 닫힘: ' + t) }
-await tabs.switch(tab); await sleep(600)
-// 팝업이 닫힌 직후 주문서가 잠깐 응답 없음(배송지 재계산) — 살아날 때까지 기다린다
-for (let i = 0; i < 12; i++) { try { await page.get({ selector: '#rcvrNm0' }); break } catch (e) { await sleep(1000) } }
+await page.click(idOf(reg)); await sleep(1200)
 
-// 3) 되읽기 — 등록 뒤 주소는 #roadNmbaseAddr0·#roadNmdtlAddr0
-nameL = await one('#rcvrNm0')
-if (norm(valOf(nameL)) !== norm(name)) { await page.type(idOf(nameL), name, false); await sleep(200); nameL = await one('#rcvrNm0') }
-const zipL = await one('#zipCode1_0'), roadL = (await one('#roadNmbaseAddr0')) || (await one('#baseAddr0')), detL = (await one('#roadNmdtlAddr0')) || (await one('#dtlAddr0'))
-const road = valOf(roadL); let dt = valOf(detL), zipGot = valOf(zipL).replace(/\D/g, '')
-if (key(road) !== wk) return fail('주소가 주문서에 안 들어감: ' + (road ? 'key ' + key(road) : '빈칸'), R)
-if (zip && zipGot && zipGot !== zip) return fail(`우편번호 다름 ${zipGot}`, R)
-// 상세=지번이면 GS가 비우고 결제를 막는다(11-16) → 직접 넣는다
-if (detIn && !dt.trim() && detL) { await page.type(idOf(detL), detIn, false); await sleep(300); dt = valOf(await one('#roadNmdtlAddr0')) }
+// 3) 되읽기
+nameL = await tb(/"이름"/)
+if (norm(valOf(nameL)) !== norm(name)) { await page.type(idOf(nameL), name, false); await sleep(200); nameL = await tb(/"이름"/) }
+const roadL = await tb(/"주소"/), detL = await tb(/"상세주소\(동/)
+const road = valOf(roadL), dt = valOf(detL)
+if (key(road) !== wk) return fail('주소가 폼에 안 들어감: ' + (road ? 'key ' + key(road) : '빈칸'), R)
 if (detIn && norm(dt) !== norm(detIn) && !norm(dt).includes(norm(detIn))) return fail('상세주소가 넣은 값과 다르다', R)
-const notes = []
-if (/value="on"/.test(await base())) notes.push('기본 배송지로 등록이 다시 켜짐')
-if (valOf(await one('#genrlTxnoTelno0')) || valOf(await one('#genrlDtlTelno0'))) notes.push('phone field not empty')
+const cb = (await fl(/\] combobox .*value="0\d{1,2}"/))[0]
+if (!cb || valOf(cb) !== '010') return fail('전화 앞자리 010 아님', R)
+const telL = await tb(/"휴대폰 번호/)
+if (!telL) return fail('휴대폰 번호 칸 없음', R)
+if (valOf(telL)) await page.type(idOf(telL), '', false)
+const def = (await fl(/\] checkbox "기본배송지로 설정"/))[0]
 return {
-  ok: true, name: valOf(nameL), address: road, address_detail: dt, zip: zipGot || zip,
-  phone_field_ids: [idOf(midL), idOf(lastL)], phone_formats: ['phone-mid', 'phone-last'],
-  name_field_id: idOf(nameL), zip_field_id: zipL ? idOf(zipL) : null, road_field_id: roadL ? idOf(roadL) : null, detail_field_id: detL ? idOf(detL) : null,
-  order_tab: tab, note: notes.join('; ') || null
+  ok: true, name: valOf(nameL), address: road, address_detail: dt, zip,
+  phone_field_ids: [idOf(telL)], phone_formats: ['phone-rest'],
+  name_field_id: idOf(nameL), road_field_id: idOf(roadL), detail_field_id: detL ? idOf(detL) : null,
+  order_tab: tab, note: /value="on"/.test(def || '') ? '기본배송지로 설정이 켜져 있음' : null
 }

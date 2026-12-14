@@ -125,7 +125,8 @@ sources:
     strict_option: true   # 옵션 공백 제외 정확일치만
     reuse_saved_shipping: false   # 매번 '새로운주소'로 입력(최근사용주소 = 과거 고객이라 쓰지 않는다)
     # 주문상세 = 삼바 타마켓주문링크(ext_order_number) 틀 — 실화면 확인(정찰 기록 §15)
-    order_detail_url: 'https://www.gsshop.com/ord/dlvcursta/popup/ordDtl.gs?ordNo={}&ecOrdTypCd=S'
+    # 2026-11-26 사이트 개편: 옛 ordDtl.gs 는 404 → 새 주문상세(주문번호·상태·결제금액·카드·옵션·수량)
+    order_detail_url: 'https://www.gsshop.com/mygsshop/myOrderDetail.gs?ordNo={}&ordTyp=S'
     # 3곳 교차 견적(사용자 2026-11-15): 같은 품번을 더현대·롯데온(롯데백화점)에서도 견적해 가장 싼 곳에서 산다(단방향 —
     # 더현대·롯데온 주문은 GS샵을 보지 않는다). 개시 순서(2026-11-16): compare_only 1주(근거에 3곳 가격만) → buy
     # 2026-11-19 사용자: 무신사도 비교(K2 등은 무신사가 가장 쌀 때가 있다) — 무신사는 상품명에 품번이 없어 styleNo 로 대조
