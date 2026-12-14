@@ -321,6 +321,22 @@ def recover_notice(st: dict[str, Any]) -> str | None:
     return f'자동 로그인 복구됨(실패 {fails}번 뒤 성공)' if fails else None
 
 
+def died_notice(st: dict[str, Any], today: str) -> str | None:
+    """유지 로봇이 켜질 때: 오늘 앞 회차가 '유지 끝' 없이 사라졌으면 알림 글. 없으면 None.
+
+    윈도우 예약작업이 08~17시 30분마다 켜기를 시도하고(돌고 있으면 넘어감), 꺼졌던 로봇은 여기서 알린다(12-14).
+    """
+    if st.get('keep_date') == today and st.get('keep_running'):
+        return f'유지 로봇이 꺼져 있어 다시 켰습니다(마지막 기록 {st.get("keep_last") or "없음"})'
+    return None
+
+
+def _mark_keep(**kw: Any) -> None:
+    st = _load_state()
+    st.update(kw)
+    _save_state(st)
+
+
 def _slack_env() -> tuple[str, str] | None:
     """운영 .env.vm 에서 롯데홈 슬랙 토큰·채널을 읽는다(값은 출력하지 않는다)."""
     path = Path(os.environ.get('LH_SLACK_ENV', r'C:\samba-local\config\.env.vm'))
@@ -587,10 +603,17 @@ def run_login(email: str) -> str:
 def run_keep(email: str) -> None:
     """08:00~17:00 동안 20분마다: 로그인 안 돼 있으면 자동 로그인, 돼 있으면 메뉴 열어 세션 유지."""
     log('유지 시작')
+    today = dt.datetime.now(KST).strftime('%Y-%m-%d')
+    msg = died_notice(_load_state(), today)
+    if msg:
+        log(msg)
+        alert(msg, emoji='warning')
+    _mark_keep(keep_date=today, keep_running=True, keep_last=None)
     lh = bridge(PARTNERS_LANE)
     n = 0
     limit_alerted = False
     while KEEP_START <= dt.datetime.now(KST).time() < KEEP_END:
+        _mark_keep(keep_last=f'{dt.datetime.now(KST):%H:%M}')
         try:
             ensure_tab(lh, 'partners.lotteimall.com', PARTNERS_URL, PARTNERS_PROFILE)
             if not is_logged_in(lh):
@@ -615,6 +638,7 @@ def run_keep(email: str) -> None:
         except Exception as e:  # noqa: BLE001 — 유지 로봇은 한 회차 실패로 멈추지 않는다
             log(f'오류 {e!r}'[:200])
         time.sleep(KEEP_INTERVAL_S)
+    _mark_keep(keep_running=False)
     log('유지 끝')
 
 
