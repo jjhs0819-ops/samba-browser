@@ -239,3 +239,16 @@ def test_extend_notice_today_to_plus7() -> None:
     assert extend_notice(dt.date(2026, 12, 11)).startswith('예상 배송 일정은 12월 11일~12월 18일 입니다. 불편을 드려')
     assert '1월 2일' in extend_notice(dt.date(2026, 12, 26))  # 해 넘김
     assert extend_notice(dt.date(2026, 12, 11)).endswith('조금만 더 기다려주시면 감사하겠습니다.')
+
+
+def test_died_notice_only_when_today_run_vanished() -> None:
+    from samba_agent.ops.lottehome_partners import died_notice
+
+    today = '2026-12-14'
+    # 앞 회차가 '유지 끝' 없이 사라짐 → 알림
+    msg = died_notice({'keep_date': today, 'keep_running': True, 'keep_last': '12:56'}, today)
+    assert msg and '12:56' in msg
+    # 정상으로 끝났거나, 어제 기록이거나, 오늘 첫 시작 → 알림 없음
+    assert died_notice({'keep_date': today, 'keep_running': False}, today) is None
+    assert died_notice({'keep_date': '2026-12-13', 'keep_running': True}, today) is None
+    assert died_notice({}, today) is None
