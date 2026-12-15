@@ -40,7 +40,7 @@ def test_to_result_ok_needs_recheck() -> None:
     b = r.to_result({'result': 'OK', 'after': '신청 2026-12-23'}, T)
     assert (
         b
-        and b['result'] == 'ok'
+        and b['result'] == 'requested'
         and b['new_date'] == '2026-12-23'
         and b['ord_dtl_sn'] == '1145068420'
     )
@@ -55,10 +55,50 @@ def test_to_result_mapping() -> None:
     assert r.to_result({'result': 'FAIL', 'why': '거절'}, T)['result'] == 'fail'
     assert r.to_result({'result': 'BLOCKED', 'why': 'w'}, T)['result'] == 'blocked'
     assert (
-        r.to_result({'result': 'ALREADY', 'why': '이미 신청 중(요청번호 1)'}, T)['result'] == 'ok'
+        r.to_result({'result': 'ALREADY', 'why': '이미 신청 중(요청번호 1)'}, T)['result']
+        == 'requested'
     )
 
 
 def test_parse_tool() -> None:
     assert r.parse_tool({'result': '[{"sn":"1","result":"DRY"}]'}) == [{'sn': '1', 'result': 'DRY'}]
     assert r.parse_tool({'result': 'refused: x'}) == []
+
+
+def test_popup_ids_and_second_popup() -> None:
+    assert r.popup_ids(426) == (420, 424)
+    assert r.popup_ids(1286) == (1280, 1284)
+    forms = [
+        {'path': 'popup:popup', 'btns': ['bt_close=닫기']},
+        {'path': 'popup:popup01', 'btns': ['st_title=x', 'bt_btn_dlv_wthd_aply=신청']},
+    ]
+    assert r.second_popup_path(forms) == 'popup:popup01'
+    assert r.second_popup_path(forms[:1]) == ''
+
+
+def test_second_comps_fixed_values() -> None:
+    c = r.second_comps('2026-12-23', '요청자', '010-0000-0000')
+    assert c['dv_sndContrTr01.cl_snd_contr_dt'] == '20261223'
+    assert c['dv_sndContrTr01.co_contr_dd_incr_caus_cd'] == '01'  # 재고확보지연
+    assert c['dv00.ta_req_dtl'] == '{NOTICE}'  # 고정 안내문은 도구가 넣는다
+    assert c['dv_sndContrTr02.chk_cust_gd_yn'] == 'true'
+
+
+def test_check_row() -> None:
+    row = {'REQ_CHK': 'OK', 'WORK_DAY': '20270118'}
+    assert r.check_row(row, '2026-12-23') == (True, '')
+    assert not r.check_row(None, '2026-12-23')[0]
+    assert not r.check_row(
+        {'REQ_CHK': 'NO', 'REQ_MSG': '발송약정 신청 불가(시간경과)'}, '2026-12-23'
+    )[0]
+    ok, why = r.check_row({'REQ_CHK': 'OK', 'WORK_DAY': '20261220'}, '2026-12-23')
+    assert not ok and '초과' in why
+
+
+def test_verify_row_requires_status_and_date() -> None:
+    good = {'REQ_STAT_NM': '신청', 'REQ_NO': '697240', 'REQ_SND_CONTR_DT': '2026-12-23'}
+    v = r.verify_row(good, '2026-12-23')
+    assert v['result'] == 'OK' and '697240' in v['after']
+    assert r.to_result(v, T)['result'] == 'requested'
+    v = r.verify_row({'REQ_STAT_NM': '', 'REQ_SND_CONTR_DT': ''}, '2026-12-23')
+    assert r.to_result(v, T)['result'] == 'unknown'
