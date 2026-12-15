@@ -172,7 +172,7 @@ def test_SSG_는_신세계몰_경로비교_견적을_켜고_사용_중이다(sou
 
 
 def test_새_필드는_기본이_꺼져_있어_기존_소싱처는_그대로다(sources):
-    for sid in ('MUSINSA', '29CM', 'ABCmart', 'GrandStage', 'SHOEMAKER', 'LOTTEON'):
+    for sid in ('MUSINSA', '29CM', 'ABCmart', 'GrandStage', 'SHOEMARKER', 'LOTTEON'):
         s = sources.by_id(sid)
         assert not (s.mall_item or s.route_compare or s.allow_department or s.charge_pay), sid
         assert s.routes == []
@@ -214,5 +214,18 @@ def test_롯데온은_무신사와_같은_직배_승인_흐름이다(sources):
 
 def test_paid_is_cost_는_기본이_꺼져_있다(sources):
     # ABCmart·FashionPlus 는 2026-10-22 부터 켬(원가 = 실결제액)
-    for sid in ('MUSINSA', '29CM', 'SSG', 'SHOEMAKER'):
+    for sid in ('MUSINSA', '29CM', 'SSG'):
         assert sources.by_id(sid).paid_is_cost is False, sid
+
+
+def test_슈마커는_삼바_이름과_원작자_이름_모두로_찾고_네이버페이_넥슨_현대카드로_산다(sources):
+    """2026-12-15 사용자: 슈마커 자동결제 — 네이버페이 + 넥슨 현대카드, 쿠폰·포인트·슈머니 사용, 원가 = 실결제액."""
+    row = sources.by_id('SHOEMARKER')
+    assert row is not None and sources.by_id('SHOEMAKER') is row and sources.by_id('슈마커') is row
+    assert sources.normalize('SHOEMAKER') == 'SHOEMARKER'
+    assert row.status == 'active' and row.key == 'shoemaker'
+    assert row.pay_provider == 'naver' and row.naverpay_cards == ['넥슨 현대카드']
+    assert row.paid_is_cost is True and row.order_type == 'direct' and row.order_prep is True
+    assert row.buy_accounts == ['buy-1'] and row.customer_phone is False
+    assert row.snapshot_script == 'shoemaker_product_snapshot'
+    assert row.checkout_script_name == 'checkout_enter_shoemaker'

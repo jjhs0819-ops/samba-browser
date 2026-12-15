@@ -31,6 +31,8 @@ class Source(BaseModel):
     id: str  # 삼바웨이브 source_site 값(MUSINSA·29CM·ABCmart·…)
     key: str  # 스크립트 접두어: <key>_product_snapshot · <key>_set_shipping · checkout_enter_<key>
     label: str  # 표시·별칭(조회 결과의 '무신사' 도 이 id 로 정규화된다)
+    # 같은 소싱처의 다른 이름(원작자 표기 등) — 이 이름으로 물어도 이 행을 준다(슈마커: 원작자 SHOEMAKER, 2026-12-15)
+    aliases: list[str] = []
     home: str | None = None  # 로그인 확인을 시작할 첫 페이지. 모르면 비워 둔다
     login_host: str | None = None
     product_id: str | None = None  # 상품 URL 에서 스냅샷 sku 로 넘길 ID 정규식(없으면 URL 그대로)
@@ -247,7 +249,7 @@ class Sources:
         self._rows = rows
         self._index: dict[str, Source] = {}
         for s in rows:
-            for alias in (s.id, s.label, s.key):
+            for alias in (s.id, s.label, s.key, *s.aliases):
                 self._index.setdefault(alias.strip().lower(), s)
 
     @classmethod

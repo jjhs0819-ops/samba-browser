@@ -218,17 +218,25 @@ sources:
     home: https://www.wconcept.co.kr/
     login_host: wconcept.co.kr
     status: active  # 2026-09-23 스크립트 3종 완료(본 앱)
-  - id: SHOEMAKER
+  # 본 인스턴스 삼바웨이브는 슈마커를 SHOEMARKER 로 저장한다(원작자 표기 SHOEMAKER 는 별칭) — 2026-12-15
+  - id: SHOEMARKER
+    aliases: [SHOEMAKER]
     key: shoemaker
     payment_quotes: true  # 2026-09-23 shoemaker_payment_quotes
     label: 슈마커
     home: https://www.shoemarker.co.kr/
     login_host: shoemarker.co.kr
     signed_in_check: true  # 2026-09-26 shoemaker_signed_in(로그인해도 상단 '로그인' 링크가 남는다)
-    easy_pay_card: 현대카드  # 2026-09-26 슈마커 간편결제 = 현대카드(청구할인 ×0.973)
-    order_prep: true  # 2026-09-26 shoemaker_order_prep — 슈머니가·쿠폰·포인트 모두 사용(사용자: 포인트·슈머니 항상 사용)
+    order_prep: true  # 2026-09-26 shoemaker_order_prep — 슈머니가·쿠폰·포인트 모두 사용(사용자 2026-12-15 다시 확정)
     shipping_confirm: true
     status: active
+    # 2026-12-15 본 인스턴스 자동결제(사용자 결정): ABC·패플과 같이 전부 고객 직배 · 배송 연락처 업무폰 ·
+    # 네이버페이 + 넥슨 현대카드 고정 · 원가 = 실제 결제 금액(현대카드 계수 안 곱함)
+    order_type: direct
+    pay_provider: naver
+    naverpay_cards: [넥슨 현대카드]
+    paid_is_cost: true
+    buy_accounts: [buy-1]
   - id: GMARKET
     key: gmarket
     label: G마켓
