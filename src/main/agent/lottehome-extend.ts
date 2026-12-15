@@ -40,7 +40,13 @@ export const lhExtendInputSchema = {
     .regex(/^[A-Za-z0-9_]{1,40}$/)
     .optional(),
   set: z.record(z.string().regex(/^[A-Za-z0-9_]{1,40}$/), z.string().max(300)).optional(),
-  button: z.string().max(40).optional()
+  button: z.string().max(40).optional(),
+  // [12-15] 두 번째 창(BO02_DlvWthdReqScript_P) — 폼 경로(부분 글자)로 대상 폼을 고르고, 입력칸(컴포넌트) 값을 넣는다
+  form: z
+    .string()
+    .regex(/^[A-Za-z0-9_:>/#.*]{1,120}$/)
+    .optional(),
+  comps: z.record(z.string().regex(/^[A-Za-z0-9_]{1,60}$/), z.string().max(300)).optional()
 }
 
 export interface LhExtendArgs {
@@ -57,6 +63,8 @@ export interface LhExtendArgs {
   sn_col?: string
   set?: Record<string, string>
   button?: string
+  form?: string
+  comps?: Record<string, string>
 }
 
 /** 파트너스 화면 주소인지(다른 사이트 탭에는 스크립트를 넣지 않는다) */
@@ -279,6 +287,65 @@ export const LH_FORM_FN = `async function lhForm(cfg) {
       }
     }
   }
+  // 폼 경로를 주면 그 폼이 대상(데이터셋은 이름 지정 > 행 있는 첫 데이터셋)
+  if (cfg.form) {
+    host = null; hostDs = null
+    for (const f of forms) {
+      if (f.path.indexOf(cfg.form) < 0) continue
+      host = f
+      for (const ds of dsList(f.form)) {
+        if (cfg.ds ? ds.name === cfg.ds : (!hostDs || (ds.getRowCount() > 0 && hostDs.getRowCount() === 0))) hostDs = ds
+      }
+      break
+    }
+  }
+  // 입력칸(컴포넌트) 목록 — 화면 글자·값만(개인정보 칸 이름이면 값은 뺀다)
+  const compsOf = (form, pre, depth, out) => {
+    const cs = form && form.components
+    if (!cs || depth > 4) return out
+    for (let i = 0; i < cs.length; i++) {
+      const c = cs[i]
+      if (!c) continue
+      const t = c._type_name || (c.constructor && c.constructor.name) || ''
+      let v = ''
+      try { v = c.value == null ? '' : String(c.value) } catch (e) {}
+      out.push({ name: pre + c.name, type: t, text: typeof c.text === 'string' ? c.text.slice(0, 40) : '', value: PII.test(c.name) ? '(가림)' : v.slice(0, 80), bind: c.innerdataset ? String(c.innerdataset.name || c.innerdataset).slice(0, 40) : '' })
+      if (c.form && !c.tabpages) compsOf(c.form, pre + c.name + '.', depth + 1, out)
+    }
+    return out
+  }
+  if (cfg.mode === 'inspect' && !cfg.button && cfg.form === '*') {
+    // 모든 폼의 경로·데이터셋·버튼 목록(두 번째 창 찾기용)
+    const all = forms.map((f) => ({
+      path: f.path,
+      url: String(f.form.url || f.form._url || '').slice(0, 120),
+      ds: dsList(f.form).map((d) => d.name + ':' + d.getRowCount()),
+      btns: compsOf(f.form, '', 2, []).filter((c) => c.text).map((c) => c.name + '=' + c.text).slice(0, 20)
+    }))
+    return JSON.stringify({ all }).slice(0, 60000)
+  }
+  if (cfg.mode === 'inspect' && !cfg.button && cfg.form && host) {
+    const res = { path: host.path, comps: compsOf(host.form, '', 0, []), datasets: [] }
+    for (const ds of dsList(host.form)) {
+      const cols = colsOf(ds)
+      const n = ds.getRowCount()
+      const rows = []
+      for (let r = 0; r < Math.min(n, 30); r++) rows.push(rowOf(ds, r, cols))
+      res.datasets.push({ id: ds.name, cols, rows: n, sample: rows })
+    }
+    const calls = []
+    for (const k of Object.keys(host.form)) {
+      try {
+        const v = host.form[k]
+        if (typeof v !== 'function') continue
+        const src = String(v)
+        if (!/transaction|cfbo_Tran|\\.lotte/.test(src)) continue
+        calls.push({ fn: k, src: src.slice(0, 4000) })
+      } catch (e) {}
+    }
+    res.calls = calls
+    return JSON.stringify(res).slice(0, 60000)
+  }
   if (cfg.mode === 'inspect' && cfg.button && host) {
     // 함수 하나의 전체 소스(신청 버튼이 어느 서버 주소로 무엇을 보내는지 읽기용)
     const names = cfg.button.split(',')
@@ -329,6 +396,67 @@ export const LH_FORM_FN = `async function lhForm(cfg) {
   }
 
   // form: 대상 행에 값 넣기
+  if (cfg.form && host && Object.keys(cfg.comps || {}).length) {
+    // 두 번째 창: 입력칸 값 넣기(콤보는 코드값) → dry 면 여기까지, 아니면 버튼
+    const today0 = new Date()
+    const add0 = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x }
+    const md0 = (d) => (d.getMonth() + 1) + '월 ' + d.getDate() + '일'
+    const notice0 = '예상 배송 일정은 ' + md0(today0) + '~' + md0(add0(today0, 7)) +
+      ' 입니다. 불편을 드려 죄송합니다. 최대한 빠르게 배송이 될 수 있도록 노력하겠습니다. 조금만 더 기다려주시면 감사하겠습니다.'
+    const all = compsOf(host.form, '', 0, [])
+    const byName = (n) => {
+      const parts = n.split('.')
+      let form = host.form, c = null
+      for (let i = 0; i < parts.length; i++) {
+        c = form && form.components ? form.components[parts[i]] : null
+        if (!c) return null
+        form = c.form
+      }
+      return c
+    }
+    const setLog = []
+    for (const [k, v0] of Object.entries(cfg.comps)) {
+      const c = byName(k)
+      if (!c) return JSON.stringify({ result: 'ERROR', why: '없는 입력칸: ' + k, comps: all.map((x) => x.name) })
+      const v = v0 === '{NOTICE}' ? notice0 : v0
+      if (typeof c.set_value === 'function') c.set_value(v)
+      else c.value = v
+      try { if (typeof c.on_fire_onchanged === 'function') c.on_fire_onchanged(c, '', v) } catch (e) {}
+      setLog.push(k + '=' + String(c.value).slice(0, 120))
+    }
+    const out2 = { result: cfg.dryRun ? 'DRY' : 'SET', path: host.path, set: setLog, notice: notice0, comps: compsOf(host.form, '', 0, []) }
+    if (cfg.dryRun || !cfg.button) return JSON.stringify(out2)
+    let b2 = null
+    for (const x of all) { const c = byName(x.name); if (c && c.text === cfg.button && typeof c.click === 'function') { b2 = c; break } }
+    if (!b2) { out2.result = 'ERROR'; out2.why = '버튼 없음: ' + cfg.button; return JSON.stringify(out2) }
+    const msgs2 = []
+    const f2 = host.form, w2 = window
+    const sv = { wc: w2.confirm, wa: w2.alert, fc: f2.confirm, fa: f2.alert, sc: f2.cfbo_ConfirmBox, sa: f2.cfbo_AlertBox }
+    w2.confirm = (m) => { msgs2.push('confirm:' + String(m).slice(0, 200)); return true }
+    w2.alert = (m) => { msgs2.push('alert:' + String(m).slice(0, 200)) }
+    f2.confirm = (m) => { msgs2.push('fconfirm:' + String(m).slice(0, 200)); return true }
+    f2.alert = (m) => { msgs2.push('falert:' + String(m).slice(0, 200)) }
+    f2.cfbo_ConfirmBox = function (scope, oMsg, cb) {
+      msgs2.push('ask:' + String((oMsg && oMsg.msg) || oMsg || '').slice(0, 200))
+      if (typeof cb === 'function') cb.call(scope || f2, 'auto', (scope || f2).MB_YES)
+      else if (typeof cb === 'string' && (scope || f2)[cb]) (scope || f2)[cb]('auto', (scope || f2).MB_YES)
+    }
+    f2.cfbo_AlertBox = function (scope, oMsg, cb) {
+      msgs2.push('say:' + String((oMsg && oMsg.msg) || oMsg || '').slice(0, 200))
+      if (typeof cb === 'function') cb.call(scope || f2, 'auto', 100)
+      else if (typeof cb === 'string' && (scope || f2)[cb]) (scope || f2)[cb]('auto', 100)
+    }
+    try {
+      b2.click()
+      await new Promise((r) => setTimeout(r, 8000))
+    } finally {
+      w2.confirm = sv.wc; w2.alert = sv.wa; f2.confirm = sv.fc; f2.alert = sv.fa
+      f2.cfbo_ConfirmBox = sv.sc; f2.cfbo_AlertBox = sv.sa
+    }
+    out2.result = 'CLICKED'
+    out2.msgs = msgs2
+    return JSON.stringify(out2)
+  }
   if (!hostDs) return JSON.stringify({ result: 'NO_FORM', why: '발송약정연장 창(신청 칸 데이터셋)을 못 찾음 — 창을 먼저 열고 조회' })
   const snCol = cfg.snCol || 'ORD_DTL_SN'
   const sn = String(cfg.sns[0])
@@ -397,6 +525,8 @@ export function buildLhFormScript(args: LhExtendArgs): string {
     snCol: args.sn_col ?? '',
     set: args.set ?? {},
     button: args.button ?? '',
+    form: args.form ?? '',
+    comps: args.comps ?? {},
     dryRun: isLhDryRun(args)
   }
   return `(async () => {\n${LH_FORM_FN}\nreturn await lhForm(JSON.parse(${JSON.stringify(JSON.stringify(cfg))}))\n})()`
