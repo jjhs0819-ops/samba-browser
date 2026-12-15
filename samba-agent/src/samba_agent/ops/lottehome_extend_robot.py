@@ -14,7 +14,8 @@
 - 16시 이후 롯데가 받지 않는다 — CUTOFF 이후에는 아무것도 보내지 않는다.
 - 로그인 안 됨·도구 오류는 결과를 보내지 않는다(삼바가 '오늘 시도함'으로 막지 않게, 다음 회차에 다시).
 - 두 번째 연장은 삼바가 대상에 넣지 않는다(사장님 판단).
-- 고객 이름·연락처는 다루지 않는다. 요청자 이름·연락처는 .env(LH_RQSR_NM·LH_RQSR_CELL)에서만 읽는다.
+- 고객 이름·연락처는 다루지 않는다. 요청자 이름·연락처는 .env(LH_RQSR_NM·LH_RQSR_CELL)에서만 읽고,
+  비어 있으면 칸을 비운 채 신청한다([12-15] 697240 이 요청자 없이 승인됨 · 사장님 "적지마").
 
 실행: python -m samba_agent.ops.lottehome_extend_robot run [--dry]
 """
@@ -119,14 +120,18 @@ def second_popup_path(all_forms: list[dict[str, Any]]) -> str:
 
 def second_comps(new_date: str, nm: str, cell: str) -> dict[str, str]:
     """두 번째 창 입력칸 값. 상세사유 '{NOTICE}' 는 도구가 사장님 지정 고정 안내문으로 바꾼다."""
-    return {
+    comps = {
         'dv_sndContrTr01.co_contr_dd_incr_caus_cd': '01',
         'dv_sndContrTr01.cl_snd_contr_dt': new_date.replace('-', ''),
         'dv00.ta_req_dtl': '{NOTICE}',
         'dv_sndContrTr02.chk_cust_gd_yn': 'true',
-        'dv01.ed_sc_rqsr_nm': nm,
-        'dv01.ed_sc_rqsr_cell_no': cell,
     }
+    # 요청자 칸은 값이 있을 때만 넣는다(비워도 롯데가 받음)
+    if nm:
+        comps['dv01.ed_sc_rqsr_nm'] = nm
+    if cell:
+        comps['dv01.ed_sc_rqsr_cell_no'] = cell
+    return comps
 
 
 def check_row(row: dict[str, Any] | None, new_date: str) -> tuple[bool, str]:
@@ -152,11 +157,21 @@ def verify_row(row: dict[str, Any] | None, new_date: str) -> dict[str, str]:
     return {'result': 'OK', 'after': '조회 안 됨'}
 
 
+def _decode(raw: Any) -> Any:
+    """도구 결과 글 → 값. [12-15 실측] JSON 글을 한 번 더 감싼 글로 오므로 글인 동안 계속 푼다."""
+    v = raw
+    for _ in range(3):
+        if not isinstance(v, str):
+            break
+        v = json.loads(v)
+    return v
+
+
 def parse_tool(r: dict[str, Any]) -> list[dict[str, Any]]:
     """lottehome_extend 도구 응답(result 는 JSON 글) → 줄 목록. 못 읽으면 빈 목록."""
     raw = r.get('result', '')
     try:
-        v = json.loads(raw) if isinstance(raw, str) else raw
+        v = _decode(raw)
     except ValueError:
         return []
     return [x for x in v if isinstance(x, dict)] if isinstance(v, list) else []
@@ -195,15 +210,24 @@ def post_result(body: dict[str, Any]) -> None:
 def _tool_json(r: dict[str, Any]) -> dict[str, Any]:
     raw = r.get('result', '')
     try:
-        v = json.loads(raw) if isinstance(raw, str) else raw
+        v = _decode(raw)
     except ValueError:
         return {'result': 'ERROR', 'why': str(raw)[:200]}
     return v if isinstance(v, dict) else {'result': 'ERROR', 'why': str(v)[:200]}
 
 
 def _form(lh: lp.Tool, sn: str, nm: str, cell: str, **kw: Any) -> dict[str, Any]:
-    """lottehome_extend 도구 form/inspect 호출(요청자 값은 스키마 필수라 넣는다)."""
-    return _tool_json(lh('lottehome_extend', sns=[sn], rqsr_nm=nm, rqsr_cell=cell, **kw))
+    """lottehome_extend 도구 form/inspect 호출. 요청자 값은 도구 스키마 필수라 비었으면 자리값을 넘긴다
+    (form·inspect 방식은 이 값을 쓰지 않는다 — 화면 칸은 second_comps 가 정한다)."""
+    return _tool_json(
+        lh(
+            'lottehome_extend',
+            sns=[sn],
+            rqsr_nm=nm or '-',
+            rqsr_cell=cell or '000-0000-0000',
+            **kw,
+        )
+    )
 
 
 def _find_id(lh: lp.Tool, query: str, label: str) -> int | None:
@@ -331,10 +355,7 @@ def run(dry_only: bool = False, only: set[str] | None = None) -> int:
     if not in_window(now):
         lp.log(f'연장 로봇: 신청 시간 밖({now:%H:%M}) — 건너뜀')
         return 0
-    nm, cell = lp._env_value('LH_RQSR_NM'), lp._env_value('LH_RQSR_CELL')
-    if not nm or not cell:
-        lp.log('연장 로봇: LH_RQSR_NM·LH_RQSR_CELL 이 비어 있음(.env)')
-        return 2
+    nm, cell = lp._env_value('LH_RQSR_NM') or '', lp._env_value('LH_RQSR_CELL') or ''
     targets = [t for t in fetch_targets() if t.get('ord_dtl_sn') and t.get('new_date')]
     if only:
         targets = [t for t in targets if str(t['ord_dtl_sn']) in only]

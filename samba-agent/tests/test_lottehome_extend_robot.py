@@ -102,3 +102,21 @@ def test_verify_row_requires_status_and_date() -> None:
     assert r.to_result(v, T)['result'] == 'requested'
     v = r.verify_row({'REQ_STAT_NM': '', 'REQ_SND_CONTR_DT': ''}, '2026-12-23')
     assert r.to_result(v, T)['result'] == 'unknown'
+
+
+def test_tool_json_double_encoded() -> None:
+    """[12-15 실측] 도구 결과가 JSON 글을 한 번 더 감싼 글로 온다 — 두 번 풀어야 읽힌다."""
+    import json
+
+    inner = {'result': 'CLICKED', 'msgs': ['처리되었습니다']}
+    assert r._tool_json({'result': json.dumps(json.dumps(inner))}) == inner
+    assert r._tool_json({'result': json.dumps(inner)}) == inner
+    assert r._tool_json({'result': '깨진 글'})['result'] == 'ERROR'
+    assert r.parse_tool({'result': json.dumps(json.dumps([{'a': 1}]))}) == [{'a': 1}]
+
+
+def test_second_comps_without_requester() -> None:
+    """[12-15] 요청자 칸은 비워도 롯데가 받는다(697240 승인, 사장님 '적지마') — 값이 없으면 칸을 건드리지 않는다."""
+    c = r.second_comps('2026-12-23', '', '')
+    assert 'dv01.ed_sc_rqsr_nm' not in c and 'dv01.ed_sc_rqsr_cell_no' not in c
+    assert c['dv_sndContrTr01.cl_snd_contr_dt'] == '20261223'
