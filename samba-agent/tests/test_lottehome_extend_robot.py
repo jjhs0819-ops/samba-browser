@@ -120,3 +120,23 @@ def test_second_comps_without_requester() -> None:
     c = r.second_comps('2026-12-23', '', '')
     assert 'dv01.ed_sc_rqsr_nm' not in c and 'dv01.ed_sc_rqsr_cell_no' not in c
     assert c['dv_sndContrTr01.cl_snd_contr_dt'] == '20261223'
+
+
+def test_approval_result() -> None:
+    """[12-15] 697240 실측 행 모양 — 승인이면 ok, 반려면 fail, 신청이면 아직(None)."""
+    p = {'key': T['key'], 'ord_dtl_sn': T['ord_dtl_sn'], 'new_date': '2026-12-23'}
+    row = {
+        'REQ_NO': '697240',
+        'REQ_STAT_NM': '승인',
+        'REQ_SND_CONTR_DT': '2026-12-23',
+        'PROC_CONT': '',
+    }
+    b = r.approval_result([row], p)
+    assert b is not None and b['result'] == 'ok' and b['new_date'] == '2026-12-23'
+    assert '697240' in b['detail']
+    assert r.approval_result([{**row, 'REQ_STAT_NM': '신청'}], p) is None
+    rej = r.approval_result([{**row, 'REQ_STAT_NM': '반려', 'PROC_CONT': '사유'}], p)
+    assert rej is not None and rej['result'] == 'fail' and '반려' in rej['detail']
+    # 다른 날짜로 승인된 옛 행만 있으면 완료로 치지 않는다
+    assert r.approval_result([{**row, 'REQ_SND_CONTR_DT': '2026-12-20'}], p) is None
+    assert r.approval_result([], p) is None

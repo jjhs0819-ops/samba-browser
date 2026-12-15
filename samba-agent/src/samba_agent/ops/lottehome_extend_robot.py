@@ -167,6 +167,29 @@ def _decode(raw: Any) -> Any:
     return v
 
 
+def approval_result(rows: list[dict[str, Any]], p: dict[str, Any]) -> dict[str, Any] | None:
+    """[12-15] 신청 중 줄의 연장 창 '전체' 조회 행들 → 삼바 /result 몸통. 아직 결정 전이면 None.
+
+    롯데 API 약정일(DlvFcstDtime)은 승인 뒤에도 안 바뀌어(697240 실측) 화면의 요청 상태로만 승인을 안다.
+    """
+    want = str(p.get('new_date', ''))
+    mine = [r for r in rows if str(r.get('REQ_SND_CONTR_DT', ''))[:10] == want] or rows
+    for r in mine:
+        stat = str(r.get('REQ_STAT_NM', ''))
+        no = str(r.get('REQ_NO', ''))
+        base = {'key': p['key'], 'ord_dtl_sn': str(p.get('ord_dtl_sn', '')), 'new_date': want}
+        if stat == '승인' and str(r.get('REQ_SND_CONTR_DT', ''))[:10] == want:
+            return {**base, 'result': 'ok', 'detail': f'롯데 승인 요청번호 {no}'.strip()}
+        if '반려' in stat:
+            why = str(r.get('PROC_CONT') or '').strip()
+            return {
+                **base,
+                'result': 'fail',
+                'detail': f'롯데 반려 요청번호 {no} {why}'.strip()[:300],
+            }
+    return None
+
+
 def parse_tool(r: dict[str, Any]) -> list[dict[str, Any]]:
     """lottehome_extend 도구 응답(result 는 JSON 글) → 줄 목록. 못 읽으면 빈 목록."""
     raw = r.get('result', '')
@@ -194,11 +217,16 @@ def _wave() -> tuple[str, dict[str, str]]:
     return s.wave_url.rstrip('/') + '/api/v1/internal/harness/lottehome-extend', headers
 
 
-def fetch_targets() -> list[dict[str, Any]]:
+def fetch_plan() -> dict[str, Any]:
+    """삼바 대상 목록 — targets(새로 신청할 줄)·pending(신청 중, 승인 확인할 줄)."""
     base, headers = _wave()
     r = httpx.get(f'{base}/targets', headers=headers, timeout=120)
     r.raise_for_status()
-    return list(r.json().get('targets') or [])
+    return dict(r.json())
+
+
+def fetch_targets() -> list[dict[str, Any]]:
+    return list(fetch_plan().get('targets') or [])
 
 
 def post_result(body: dict[str, Any]) -> None:
@@ -271,14 +299,45 @@ def _open_and_query(lh: lp.Tool, sn: str) -> bool:
     return True
 
 
-def _grid_row(lh: lp.Tool, sn: str, nm: str, cell: str) -> dict[str, Any] | None:
+def _grid_rows(lh: lp.Tool, sn: str, nm: str, cell: str) -> list[dict[str, Any]]:
     res = _form(lh, sn, nm, cell, mode='inspect')
+    out: list[dict[str, Any]] = []
     for d in res.get('datasets') or []:
         if d.get('id') == 'ds_grid_dlv_wthd':
-            for row in d.get('sample') or []:
-                if str(row.get('ORD_DTL_SN', '')) == sn:
-                    return row
-    return None
+            out += [row for row in d.get('sample') or [] if str(row.get('ORD_DTL_SN', '')) == sn]
+    return out
+
+
+def _grid_row(lh: lp.Tool, sn: str, nm: str, cell: str) -> dict[str, Any] | None:
+    rows = _grid_rows(lh, sn, nm, cell)
+    return rows[0] if rows else None
+
+
+def _requery_all(lh: lp.Tool, sn: str, nm: str, cell: str) -> None:
+    """연장 창 조회 조건을 '전체'(신청·승인 이력 포함)로 바꿔 다시 조회."""
+    _form(
+        lh,
+        sn,
+        nm,
+        cell,
+        mode='form',
+        form='popup:popup',
+        comps={'dv_srch.co_search_target': '0'},
+        dry_run=True,
+    )
+    apply_id = _find_id(lh, '발송약정/발송불가복구', APPLY_BTN)
+    if apply_id is not None:
+        lh('click', id=popup_ids(apply_id)[1], label='조회')
+        time.sleep(6)
+
+
+def _check_pending(lh: lp.Tool, p: dict[str, Any], nm: str, cell: str) -> dict[str, Any] | None:
+    """신청 중 한 줄 — 연장 창 '전체' 조회로 롯데 승인·반려를 본다(조회만, 아무것도 누르지 않음)."""
+    sn = str(p['ord_dtl_sn'])
+    if not _open_and_query(lh, sn):
+        return None
+    _requery_all(lh, sn, nm, cell)
+    return approval_result(_grid_rows(lh, sn, nm, cell), p)
 
 
 def _extend_one(lh: lp.Tool, t: dict[str, Any], dry: bool, nm: str, cell: str) -> dict[str, Any]:
@@ -333,21 +392,16 @@ def _extend_one(lh: lp.Tool, t: dict[str, Any], dry: bool, nm: str, cell: str) -
             'why': f'{r2.get("result")} {r2.get("why", "")} {msgs}'.strip()[:200],
         }
     # 재조회 — '전체'로 바꿔 신청 상태 확인(성공 알림만 믿지 않는다)
-    _form(
-        lh,
-        sn,
-        nm,
-        cell,
-        mode='form',
-        form='popup:popup',
-        comps={'dv_srch.co_search_target': '0'},
-        dry_run=True,
-    )
-    apply_id = _find_id(lh, '발송약정/발송불가복구', APPLY_BTN)
-    if apply_id is not None:
-        lh('click', id=popup_ids(apply_id)[1], label='조회')
-        time.sleep(6)
+    _requery_all(lh, sn, nm, cell)
     return verify_row(_grid_row(lh, sn, nm, cell), new_date)
+
+
+def _close_popup(lh: lp.Tool) -> None:
+    """연장 창을 닫아 다음 줄은 새로 연다(남은 체크·두 번째 창 상태를 끌고 가지 않는다)."""
+    close_id = _find_id(lh, '닫기', '닫기')
+    if close_id is not None:
+        lh('click', id=close_id, label='닫기')
+        time.sleep(2)
 
 
 def run(dry_only: bool = False, only: set[str] | None = None) -> int:
@@ -356,11 +410,14 @@ def run(dry_only: bool = False, only: set[str] | None = None) -> int:
         lp.log(f'연장 로봇: 신청 시간 밖({now:%H:%M}) — 건너뜀')
         return 0
     nm, cell = lp._env_value('LH_RQSR_NM') or '', lp._env_value('LH_RQSR_CELL') or ''
-    targets = [t for t in fetch_targets() if t.get('ord_dtl_sn') and t.get('new_date')]
+    plan = fetch_plan()
+    targets = [t for t in plan.get('targets') or [] if t.get('ord_dtl_sn') and t.get('new_date')]
+    pending = [p for p in plan.get('pending') or [] if p.get('ord_dtl_sn') and p.get('new_date')]
     if only:
         targets = [t for t in targets if str(t['ord_dtl_sn']) in only]
-    if not targets:
-        lp.log('연장 로봇: 대상 0건')
+        pending = [p for p in pending if str(p['ord_dtl_sn']) in only]
+    if not targets and not pending:
+        lp.log('연장 로봇: 대상 0건 · 승인 확인 0건')
         return 0
     lh = lp.bridge(lp.PARTNERS_LANE)
     lp.ensure_tab(lh, 'partners.lotteimall.com', lp.PARTNERS_URL, lp.PARTNERS_PROFILE)
@@ -370,6 +427,16 @@ def run(dry_only: bool = False, only: set[str] | None = None) -> int:
             lp.log('연장 로봇: 파트너스 로그인 안 됨 — 다음 회차에 다시')
             return 1
     sent = 0
+    # [12-15] 신청 중 줄의 롯데 승인·반려 확인 → 삼바 메모 '완료'(주문탭 +7 표시)
+    for p in pending:
+        body = _check_pending(lh, p, nm, cell)
+        lp.log(
+            f'연장 승인 확인 {p["key"]}: {body["result"] + " " + body["detail"] if body else "아직 신청 상태"}'
+        )
+        if body and not dry_only:
+            post_result(body)
+            sent += 1
+        _close_popup(lh)
     for t in targets:
         if not in_window(dt.datetime.now(KST)):
             lp.log('연장 로봇: 신청 시간 넘김 — 멈춤')
@@ -382,12 +449,8 @@ def run(dry_only: bool = False, only: set[str] | None = None) -> int:
         if body and not dry_only:
             post_result(body)
             sent += 1
-        # 연장 창을 닫아 다음 줄은 새로 연다(남은 체크·두 번째 창 상태를 끌고 가지 않는다)
-        close_id = _find_id(lh, '닫기', '닫기')
-        if close_id is not None:
-            lh('click', id=close_id, label='닫기')
-            time.sleep(2)
-    lp.log(f'연장 로봇 끝: 대상 {len(targets)} · 결과 보냄 {sent}')
+        _close_popup(lh)
+    lp.log(f'연장 로봇 끝: 대상 {len(targets)} · 승인 확인 {len(pending)} · 결과 보냄 {sent}')
     return 0
 
 
