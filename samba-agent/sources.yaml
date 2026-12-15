@@ -236,7 +236,8 @@ sources:
     pay_provider: naver
     naverpay_cards: [넥슨 현대카드]
     paid_is_cost: true
-    buy_accounts: [buy-1]
+    # 키마스터 슈마커 계정 라벨 = 'shoemarker'(로그인 프로필 이름도 같다). 실기 2026-12-15: 로그인·주문서·견적까지 확인
+    buy_accounts: [shoemarker]
   - id: GMARKET
     key: gmarket
     label: G마켓

@@ -226,6 +226,6 @@ def test_슈마커는_삼바_이름과_원작자_이름_모두로_찾고_네이�
     assert row.status == 'active' and row.key == 'shoemaker'
     assert row.pay_provider == 'naver' and row.naverpay_cards == ['넥슨 현대카드']
     assert row.paid_is_cost is True and row.order_type == 'direct' and row.order_prep is True
-    assert row.buy_accounts == ['buy-1'] and row.customer_phone is False
+    assert row.buy_accounts == ['shoemarker'] and row.customer_phone is False
     assert row.snapshot_script == 'shoemaker_product_snapshot'
     assert row.checkout_script_name == 'checkout_enter_shoemaker'
