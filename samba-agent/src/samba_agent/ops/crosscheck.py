@@ -467,7 +467,7 @@ class CrossChecker:
 
 _SITE_OF_BUYER = {
     'musinsa': 'MUSINSA', 'cm29': '29CM', 'lotteon': 'LOTTEON', 'abc': 'ABCmart', 'ssg': 'SSG',
-    'fashionplus': 'FashionPlus', 'shoemaker': 'SHOEMAKER', 'hmall': 'TheHyundai', 'gsshop': 'GSShop',
+    'fashionplus': 'FashionPlus', 'shoemaker': 'SHOEMARKER', 'hmall': 'TheHyundai', 'gsshop': 'GSShop',
 }  # fmt: skip
 
 
