@@ -73,6 +73,9 @@ class Settings(BaseSettings):
     auto_cancel: str = Field(default='false', alias='SAMBA_AUTO_CANCEL')
     # 자동취소 고리 주기(초)
     auto_cancel_interval_s: int = Field(default=300, ge=10, alias='SAMBA_AUTO_CANCEL_INTERVAL_S')
+    # 무신사 반품 신청 로봇(2026-12-17) — true 일 때만 띄운다. 삼바 설정 musinsa_robot_return 도 켜져야 실제로 집는다
+    auto_return: bool = Field(default=False, alias='SAMBA_AUTO_RETURN')
+    auto_return_interval_s: int = Field(default=300, ge=60, alias='SAMBA_AUTO_RETURN_INTERVAL_S')
     # 자동취소 결과 텔레그램 카드(1건 1통). 둘 다 있어야 보낸다
     telegram_bot_token: SecretStr | None = Field(default=None, alias='SAMBA_TELEGRAM_BOT_TOKEN')
     telegram_chat_id: str | None = Field(default=None, alias='SAMBA_TELEGRAM_CHAT_ID')
