@@ -1046,6 +1046,16 @@
     ]
   },
   {
+    "name": "musinsa_order_return",
+    "host": "musinsa.com",
+    "description": "무신사 반품 신청. mode=check 는 읽기만, return 은 로그인·주문번호·상품1개·배송완료·반품 요청 버튼1개일 때만 단순 변심·수거 요청으로 제출 1번, 상세 되읽어 after_state",
+    "params": [
+      "source_order_no — 소싱처 주문번호",
+      "profile — 키마스터 계정 라벨(구매 계정)",
+      "mode — 'check'(읽기만, 기본) | 'return'(조건 충족 시 제출)"
+    ]
+  },
+  {
     "name": "naver_login_diag",
     "host": "pay.naver.com",
     "description": "진단용: 네이버페이 로그인 여부만 본다(입력 없음)",
