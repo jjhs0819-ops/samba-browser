@@ -5,9 +5,9 @@
 """
 
 import functools
-import os
 import json
 import logging
+import os
 import signal
 import sqlite3
 import threading
@@ -58,6 +58,7 @@ from samba_agent.ops.source_audit import (
 )
 from samba_agent.ops.source_cancel import SourceCanceller
 from samba_agent.ops.source_login import LOGIN_TOOLS, ensure_bridge_login
+from samba_agent.ops.source_return import SourceReturner
 from samba_agent.ops.ssg_gift_accept import make_after_done
 from samba_agent.ops.telegram import TelegramNotifier
 from samba_agent.ops.tracing import configure_tracing
@@ -722,6 +723,47 @@ def main() -> None:
             daemon=True,
             name='source-cancel',
         ).start()
+
+        # 무신사 반품 신청 — 취소와 따로 'return' 레인(탭 정리가 서로의 탭을 닫지 않게). SAMBA_AUTO_RETURN=true 일 때만
+        if settings.auto_return:
+            rbridge = bridge.scoped(['run_script', 'run_js', *LOGIN_TOOLS]).with_lane('return')
+
+            def _return_login(src: Source, label: str) -> tuple[bool, str]:
+                return ensure_bridge_login(lambda name, **a: rbridge.call(name, **a).result, src, label)
+
+            def _return_script(name: str, args: dict[str, object]) -> dict[str, object] | None:
+                try:
+                    raw = rbridge.call(
+                        'run_script', name=name, args=json.dumps(args, ensure_ascii=False)
+                    ).result
+                    start = raw.rfind('{"source_order_no"')
+                    out = json.loads(raw[start:]) if start >= 0 else None
+                except (BridgeError, ValueError):
+                    return None
+                finally:
+                    try:
+                        rbridge.call('run_js', code=_CLOSE_LANE_TABS_JS, safety='no_pay')
+                    except BridgeError:
+                        pass
+                return out if isinstance(out, dict) else None
+
+            returner = SourceReturner(
+                wave,
+                _return_script,
+                TelegramNotifier(
+                    settings.telegram_bot_token.get_secret_value(), settings.telegram_chat_id
+                ),
+                idle=lambda: not any(j.state in ('queued', 'running') for j in queue.live()),
+                profiles=_cancel_profiles,
+                ensure_login=_return_login,
+                ledger_account=_cancel_ledger_account,
+            )
+            threading.Thread(
+                target=returner.run_forever,
+                args=(stop.is_set, float(settings.auto_return_interval_s)),
+                daemon=True,
+                name='source-return',
+            ).start()
 
     if relay is not None:
         # 삼바 승인카드 폴링 — 사장님이 [결제]/[거부]를 누르면 멈춘 그래프를 깨운다

@@ -336,6 +336,22 @@ class RobotCancelItem(BaseModel):
     attempts: int = 0
 
 
+class RobotReturnItem(BaseModel):
+    """`GET /robot-returns` 항목 1건 — 로봇이 무신사에 반품 신청할 반품행(2026-12-17). 개인정보 없음."""
+
+    model_config = ConfigDict(extra='ignore')
+
+    id: str
+    order_id: str | None = None
+    order_number: str
+    source_site: str
+    sourcing_order_number: str
+    account_username: str | None = None
+    product_name: str | None = None
+    bundle_count: int = 1
+    attempts: int = 0
+
+
 class WaveClient:
     """내부 API 3개(목록·상세·소싱 기입)만 부르는 얇은 클라이언트."""
 
@@ -614,6 +630,23 @@ class WaveClient:
         body = self._request(
             'POST',
             f'/robot-cancels/{cancel_id}/result',
+            json={'outcome': outcome, 'reason': reason},
+        )
+        return str(body.get('state', '')) if isinstance(body, dict) else ''
+
+    # ---- 무신사 반품 신청(로봇 반품 하네스, 2026-12-17) ----
+
+    def robot_returns(self, limit: int = 1) -> list[RobotReturnItem]:
+        """반품 신청할 반품행을 선점해 받는다 — 삼바 설정이 꺼져 있으면 빈 목록."""
+        body = self._request('GET', '/robot-returns', params={'limit': limit})
+        items = body.get('items', []) if isinstance(body, dict) else []
+        return [RobotReturnItem.model_validate(it) for it in items]
+
+    def post_robot_return_result(self, return_id: str, outcome: str, reason: str = '') -> str:
+        """반품 신청 결과를 회신한다. 돌려주는 값은 전이 후 state(done·retry·stop)."""
+        body = self._request(
+            'POST',
+            f'/robot-returns/{return_id}/result',
             json={'outcome': outcome, 'reason': reason},
         )
         return str(body.get('state', '')) if isinstance(body, dict) else ''
