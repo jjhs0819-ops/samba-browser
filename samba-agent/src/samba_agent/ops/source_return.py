@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 
 _log = logging.getLogger(__name__)
 
-DEFAULT_INTERVAL_S = 300.0
+DEFAULT_INTERVAL_S = 60.0
 SCRIPT = 'musinsa_order_return'
 SITE_ID = 'MUSINSA'
 
