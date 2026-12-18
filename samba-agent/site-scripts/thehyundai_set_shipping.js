@@ -1,8 +1,8 @@
 // 더현대Hi 주문서 배송지 입력 — '배송정보 변경' 목록에서 '배송지 추가'(주소록 최대 10개: 꽉 차면 맨 아래 항목 '수정'으로 덮어쓴다)
-// 폼: 받는사람(receiver)·휴대폰(phone, 비워 두고 하네스가 fill_secret)·주소찾기(창 안 검색 → 결과 라디오 → 상세 주소 → 창의 '배송지 저장')
-// ·상세주소(detailAddr). 폼의 '배송지 저장'은 누르지 않는다(확정은 thehyundai_confirm_shipping). 2026-10-28.
+// 폼: 받는사람·휴대폰(비움, 하네스가 채움)·주소찾기(검색→결과→상세→창의 '배송지 저장')
+// 폼의 '배송지 저장'은 누르지 않는다(확정은 confirm_shipping). 2026-10-28.
 // args: name, address, address_detail, postal_code, profile, tab
-// 반환 {ok,name,address,address_detail,zip,phone_field_id,name_field_id,road_field_id,detail_field_id,phone_formats,order_tab,note}
+// 반환 {ok,name,address,address_detail,zip,*_field_id,phone_formats,order_tab,note}
 const OF = /thehyundai\.com\/shop\/order(?:[?#]|$)/
 const tree = async () => String((await page.get({})).tree || '')
 const linesOf = tr => tr.split('PAGE TEXT')[0].split('\n').filter(l => /^\[\d+\]/.test(l))
@@ -14,13 +14,15 @@ const norm = s => String(s || '').replace(/[\s()·,-]/g, '')
 const key = s => { const m = String(s || '').replace(/(로|길)\s+(\d+(?:번|[가-힣])?길)/g, '$1$2').match(/([가-힣A-Za-z0-9.]+(?:로|길))\s*(\d+(?:-\d+)?)(?!\d|-\d|(?:번|[가-힣])?길)/); return m ? m[1] + m[2] : '' }
 const fail = (note, x) => ({ ok: false, note, ...(x || {}) })
 // 받는사람에 괄호가 있으면('권수정(신남중)') 사이트가 안내 없이 저장을 막는다(실기 11-17 805F9F) — 괄호·기호는 띄어쓰기로
-const name = String(args.name || '').replace(/[()[\]{}<>]+/g, ' ').replace(/\*/g, 'o').replace(/\s+/g, ' ').trim(), addr0 = String(args.address || '').trim(), det0 = String(args.address_detail || '').trim()
+const name = String(args.name || '').replace(/[()[\]{}<>]+/g, ' ').replace(/\*/g, 'o').replace(/\s+/g, ' ').trim(), addr0 = String(args.address || '').replace(/\s*\(?\s*상세\s*주소\s*없음\s*\)?\s*$/, '').trim(), det0 = String(args.address_detail || '').trim().replace(/^\(?\s*상세\s*주소\s*없음\s*\)?$/, '')
 // 주소에 건물번호가 없고 상세가 번호로 시작하면('…도척로' + '404-6, 101동…') 번호를 주소로 옮긴다(실기 10-29 356764)
 const n0 = key(addr0) ? null : det0.match(/^\s*(\d+(?:-\d+)?)\s*,?\s*/)
 let addr = n0 ? `${addr0} ${n0[1]}` : addr0, det = n0 ? (det0.slice(n0[0].length).trim() || n0[1]) : det0 // 상세가 번호뿐이면 비워지면 저장이 안 돼 폼이 안 닫힌다(실기 11-11 6F4378 '연정길'+'5-5') — 번호를 상세에도 둔다
 // 롯데홈은 상세를 주소 한 칸에 붙여 보낸다('…로 12, 101동 1호') — 상세가 비면 저장이 막혀 폼이 안 닫힌다(실기 12-15~18) — 건물번호 뒤를 상세로
 const sp = !det && addr.match(/^(.*?(?:로|길)\s*\d+(?:-\d+)?)(?!\d|-\d|(?:번|[가-힣])?길)[\s,]+([^(\s].*)$/)
 if (sp) { addr = sp[1]; det = sp[2] }
+// 상세가 없으면('…길 36 (상세주소 없음)') 저장이 말없이 거부된다(12-18) — 건물번호를 상세에
+if (!det) det = (key(addr).match(/\d+(?:-\d+)?$/) || [''])[0]
 const zipWant = String(args.postal_code || '').replace(/\D/g, '')
 if (!name || !addr) return fail('name/address missing')
 const cand = (await tabs.list()).filter(t => OF.test(t.url || '') && (!args.tab || t.id === args.tab))
@@ -47,7 +49,7 @@ else {
   if (full) { const ok = (await L(/\] button "확인"$/)).pop(); if (ok) { await page.click(idOf(ok)); await sleep(500) } mode = 'edit' }
 }
 if (mode === 'edit') {
-  // 맨 아래가 사무실(회수지) 줄이면 덮지 않는다 — 고객 줄('배송지명 / 받는 분') 중 맨 아래를 덮는다(12-18 실물: 15줄 중 사무실 2줄)
+  // 사무실(회수지·기본) 줄은 덮지 않는다 — 고객 줄('배송지명 / 받는 분') 중 맨 아래(12-18)
   const edits = await L(/\] button "수정"$/), t = textOf(await tree())
   const bl = t.slice(t.indexOf('배송지 추가') + 6).split(/ 선택(?= |$)/).map(s => s.trim()).filter(Boolean)
   let ix = -1
@@ -107,8 +109,7 @@ nameL = linesOf(tr).find(l => /textbox .*name=receiver/.test(l)); phoneL = lines
 const roadL = linesOf(tr).find(l => /textbox .*name=baseAddr/.test(l)), detL = linesOf(tr).find(l => /textbox .*name=detailAddr/.test(l))
 if (!nameL || !roadL) return fail('주소 창 저장 뒤 폼이 닫힘(폼 안 보임)', { order_tab: tab })
 if (detL && detIn && norm(valOf(detL)) !== norm(detIn)) { await page.type(idOf(detL), detIn, false); await sleep(200) }
-// 주소록이 꽉 차 맨 아래 항목을 '수정'으로 덮어쓸 때 폼이 옛 받는사람을 늦게 채워 넣은 이름을 덮는다 —
-// 되읽어 다르면 다시 넣는다(실기 11-08 674696: '이름 다름'으로 멈춤)
+// 덮어쓸 때 폼이 옛 받는사람을 늦게 채워 이름을 덮는다 — 되읽어 다르면 다시 넣는다(11-08)
 if (norm(valOf(nameL)) !== norm(name)) { await page.type(idOf(nameL), name, false); await sleep(200) }
 const tr2 = await tree()
 const g = re => valOf(linesOf(tr2).find(l => re.test(l)))
