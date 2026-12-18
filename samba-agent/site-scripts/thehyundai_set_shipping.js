@@ -6,6 +6,7 @@
 const OF = /thehyundai\.com\/shop\/order(?:[?#]|$)/
 const tree = async () => String((await page.get({})).tree || '')
 const linesOf = tr => tr.split('PAGE TEXT')[0].split('\n').filter(l => /^\[\d+\]/.test(l))
+const textOf = tr => (tr.split('PAGE TEXT:')[1] || '').replace(/\s+/g, ' ')
 const idOf = l => parseInt(String(l).slice(1))
 const valOf = l => ((l || '').match(/value="([^"]*)"/) || [])[1] || ''
 const norm = s => String(s || '').replace(/[\s()·,-]/g, '')
@@ -13,10 +14,13 @@ const norm = s => String(s || '').replace(/[\s()·,-]/g, '')
 const key = s => { const m = String(s || '').replace(/(로|길)\s+(\d+(?:번|[가-힣])?길)/g, '$1$2').match(/([가-힣A-Za-z0-9.]+(?:로|길))\s*(\d+(?:-\d+)?)(?!\d|-\d|(?:번|[가-힣])?길)/); return m ? m[1] + m[2] : '' }
 const fail = (note, x) => ({ ok: false, note, ...(x || {}) })
 // 받는사람에 괄호가 있으면('권수정(신남중)') 사이트가 안내 없이 저장을 막는다(실기 11-17 805F9F) — 괄호·기호는 띄어쓰기로
-const name = String(args.name || '').replace(/[()[\]{}<>]+/g, ' ').replace(/\s+/g, ' ').trim(), addr0 = String(args.address || '').trim(), det0 = String(args.address_detail || '').trim()
+const name = String(args.name || '').replace(/[()[\]{}<>]+/g, ' ').replace(/\*/g, 'o').replace(/\s+/g, ' ').trim(), addr0 = String(args.address || '').trim(), det0 = String(args.address_detail || '').trim()
 // 주소에 건물번호가 없고 상세가 번호로 시작하면('…도척로' + '404-6, 101동…') 번호를 주소로 옮긴다(실기 10-29 356764)
 const n0 = key(addr0) ? null : det0.match(/^\s*(\d+(?:-\d+)?)\s*,?\s*/)
-const addr = n0 ? `${addr0} ${n0[1]}` : addr0, det = n0 ? (det0.slice(n0[0].length).trim() || n0[1]) : det0 // 상세가 번호뿐이면 비워지면 저장이 안 돼 폼이 안 닫힌다(실기 11-11 6F4378 '연정길'+'5-5') — 번호를 상세에도 둔다
+let addr = n0 ? `${addr0} ${n0[1]}` : addr0, det = n0 ? (det0.slice(n0[0].length).trim() || n0[1]) : det0 // 상세가 번호뿐이면 비워지면 저장이 안 돼 폼이 안 닫힌다(실기 11-11 6F4378 '연정길'+'5-5') — 번호를 상세에도 둔다
+// 롯데홈은 상세를 주소 한 칸에 붙여 보낸다('…로 12, 101동 1호') — 상세가 비면 저장이 막혀 폼이 안 닫힌다(실기 12-15~18) — 건물번호 뒤를 상세로
+const sp = !det && addr.match(/^(.*?(?:로|길)\s*\d+(?:-\d+)?)(?!\d|-\d|(?:번|[가-힣])?길)[\s,]+([^(\s].*)$/)
+if (sp) { addr = sp[1]; det = sp[2] }
 const zipWant = String(args.postal_code || '').replace(/\D/g, '')
 if (!name || !addr) return fail('name/address missing')
 const cand = (await tabs.list()).filter(t => OF.test(t.url || '') && (!args.tab || t.id === args.tab))
@@ -43,9 +47,13 @@ else {
   if (full) { const ok = (await L(/\] button "확인"$/)).pop(); if (ok) { await page.click(idOf(ok)); await sleep(500) } mode = 'edit' }
 }
 if (mode === 'edit') {
-  const edits = await L(/\] button "수정"$/)
-  if (edits.length < 2) return fail('덮어쓸 배송지 없음', { order_tab: tab })
-  await page.click(idOf(edits[edits.length - 1])); await sleep(1200)
+  // 맨 아래가 사무실(회수지) 줄이면 덮지 않는다 — 고객 줄('배송지명 / 받는 분') 중 맨 아래를 덮는다(12-18 실물: 15줄 중 사무실 2줄)
+  const edits = await L(/\] button "수정"$/), t = textOf(await tree())
+  const bl = t.slice(t.indexOf('배송지 추가') + 6).split(/ 선택(?= |$)/).map(s => s.trim()).filter(Boolean)
+  let ix = -1
+  if (bl.length === edits.length) bl.forEach((b, i) => { if (/ \/ /.test(b) && !/회수지|기본 배송지/.test(b)) ix = i })
+  if (ix < 1) return fail(`덮어쓸 배송지 없음(줄 ${bl.length}/${edits.length})`, { order_tab: tab })
+  await page.click(idOf(edits[ix])); await sleep(1200)
 }
 if (!(await page.waitFor('받는사람', 6000))) return fail('배송지 폼 안 열림', { order_tab: tab })
 await sleep(400)
@@ -89,7 +97,7 @@ for (let i = 0; i < 12 && !save; i++) {
 }
 if (!save) return fail('주소 창 저장 버튼 없음', { order_tab: tab })
 // 상세 끝의 참고항목 '(다산동, …)'은 고른 도로명에 이미 붙는다 — 겹쳐 넣으면 '상세 주소를 정확히 입력해 주세요'로 저장이 막힌다(실기 10-31 FB92C)
-const ref = det.match(/\s*\(([^)]*)\)\s*$/), detIn = ref && pick[0].includes(ref[1].split(',')[0].trim()) ? det.slice(0, ref.index).trim() : det
+const ref = det.match(/\s*\(([^)]*)\)\s*$/), detIn = (ref && pick[0].includes(ref[1].split(',')[0].trim()) ? det.slice(0, ref.index).trim() : det) || det
 await page.type(idOf(dBox), detIn, false); await sleep(200)
 await page.click(idOf(save)); await sleep(1200)
 

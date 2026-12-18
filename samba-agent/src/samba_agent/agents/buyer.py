@@ -201,6 +201,21 @@ def lotteon_safe_name(name: object) -> str:
 _LAZADA_NO_RE = re.compile(r'LAZADA\s*\(\s*(\d+)\s*\)', re.IGNORECASE)
 
 
+def _name_same(a: str, b: str) -> bool:
+    """받는 분 이름 비교 — 공백·괄호를 뺀 정확 일치. 마켓이 가린 이름('홍*동')은 가린 자리를 아무 글자로 본다.
+
+    롯데홈은 받는 분을 '홍*동'으로 보내고, 더현대 받는사람 칸은 *를 거부해 '홍o동'으로 넣는다(사장님 12-18).
+    """
+    a, b = _norm(a), _norm(b)
+    if a == b:
+        return True
+    return (
+        ('*' in a or '*' in b)
+        and len(a) == len(b)
+        and all(x == y or x == '*' or y == '*' for x, y in zip(a, b))
+    )
+
+
 def shipping_matches(expected: dict[str, object], applied: dict[str, object]) -> bool:
     """넣은 배송지와 사이트가 되읽어 준 배송지가 같은 곳인가.
 
@@ -208,7 +223,7 @@ def shipping_matches(expected: dict[str, object], applied: dict[str, object]) ->
     도로명·건물번호 등 숫자 토큰이 모두 같아야 한다(실기: 무신사가 "서울특별시 중구 세종대로 110" 을
     "서울 중구 세종대로 110 (서울특별시청)" 으로 되읽어 정확 비교가 어긋났다).
     """
-    if _norm(str(expected.get('name', ''))) != _norm(str(applied.get('name', ''))):
+    if not _name_same(str(expected.get('name', '')), str(applied.get('name', ''))):
         return False
     # 라자다 배대지 — 되읽은 배송지에 LAZADA(번호)가 보이면 넣으려던 G2L 번호와 같아야 한다.
     # 주소가 모두 같은 배대지라 주소 대조만으로는 남의 G2L 배송지를 걸러내지 못한다(실기 2026-11-11 반스 13건 오결제)

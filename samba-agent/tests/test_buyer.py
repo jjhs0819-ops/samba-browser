@@ -2512,3 +2512,15 @@ def test_lotteon_safe_name_replaces_parentheses():
     assert lotteon_safe_name('김영실(신남중)') == '김영실 신남중'
     assert lotteon_safe_name('홍길동') == '홍길동'
     assert lotteon_safe_name(None) == ''
+
+
+def test_shipping_matches_masked_lottehome_name():
+    from samba_agent.agents.buyer import shipping_matches
+
+    """롯데홈이 가린 받는 분 '홍*동'을 더현대에 '홍o동'으로 넣어도 같은 사람으로 본다 — 다른 이름·길이는 다르다(12-18)."""
+    exp = {'name': '홍*동', 'address': '서울 중구 세종대로 110'}
+    assert shipping_matches(exp, {'name': '홍o동', 'address': '서울 중구 세종대로 110'})
+    assert shipping_matches(exp, {'name': '홍*동', 'address': '서울 중구 세종대로 110'})
+    assert not shipping_matches(exp, {'name': '김o동', 'address': '서울 중구 세종대로 110'})
+    assert not shipping_matches(exp, {'name': '홍o동이', 'address': '서울 중구 세종대로 110'})
+    assert not shipping_matches({'name': '홍길동', 'address': '서울 중구 세종대로 110'}, {'name': '홍o동', 'address': '서울 중구 세종대로 110'})
