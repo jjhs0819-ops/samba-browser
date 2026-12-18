@@ -32,7 +32,11 @@ const formInfo = async () => {
   return { tr, t, items, total: num((t.match(/결제 금액 ([\d,]+)원/) || [])[1]) }
 }
 const mismatch = f => {
-  if (f.items.length !== 1) return `order items ${f.items.length}`
+  // 여러 개 주문은 같은 상품이 1개씩 N줄로 나뉜다(12-18 양말 4개) — 같은 상품 줄이면 하나로 보고 수량은 합으로 대조
+  const nm = x => x.replace(/ [\d,]+원.*$/, '')
+  if (!f.items.length || f.items.some(x => nm(x) !== nm(f.items[0]))) return `order items ${f.items.length}`
+  const q = f.items.reduce((a, x) => a + num((x.match(/ (\d+)개( |$)/) || [])[1]), 0), want = num(e.qty)
+  if (f.items.length > 1 && want && q !== want) return `qty ${q} != ${want}`
   const o = opt.replace(/\s*\/\s*/g, ' / ')
   if (opt && !/^단일$/.test(opt) && !norm(f.items[0]).includes(norm(o))) return `option ${opt} not in ${f.items[0].slice(0, 80)}`
   return null
