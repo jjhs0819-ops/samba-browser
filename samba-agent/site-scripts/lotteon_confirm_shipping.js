@@ -56,7 +56,10 @@ const tx=await text();
 // 기본 주소인데도 통과한다(실기 2026-09-30: 쿠팡 직배 주문이 사무실로 갔다). 창이 닫힌 주문서에서 이름과 도로명+번호를 함께 본다
 if(!/받는 분 주소로 보내기/.test(tx)){
   const left=await els(null,'[role=dialog]');
-  if(left.length){
+  // 12-17~ 닫힌 창이 화면 목록에 남는다 — 주문서 '받는 분 … 배송지 [우편번호] … 변경' 칸이 이름·도로명+번호와 맞으면 닫힌 것으로 본다
+  const sb=tx.match(/받는 분 (.+?) 배송지 \[\d{5}\] (.+?) 변경 휴대전화번호/);
+  const shown=!!sb&&[name,name0].includes(sb[1].trim())&&(!RD||hasRd(sb[2]));
+  if(left.length&&!shown){
     // 무엇이 남았는지 모양만 남긴다(버튼 글자·입력칸 수·안내 문구) — 다음 수정에 바로 쓴다. 이름·주소·번호는 넣지 않는다
     const bt=[...new Set(left.filter(e=>e.role==='button'&&e.text).map(e=>String(e.text).trim().slice(0,10)))].slice(0,12).join('|');
     const vt=await text('[role=dialog]');const er=(vt.match(/[^ ]{0,12}\s?[^ ]{0,12}\s?(?:입력해|선택해|확인해|동의해)\s?주세요/)||[''])[0];
