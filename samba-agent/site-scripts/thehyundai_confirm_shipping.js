@@ -15,12 +15,14 @@ const mEq = (s, w) => { s = norm(s); w = norm(w); return s === w || (s.includes(
 const stOf = s => (String(s || '').split('*')[0].match(/([가-힣A-Za-z0-9.]+(?:로|길))\s*$/) || [])[1] || ''
 const masked = s => /\*{3,}/.test(String(s || ''))
 const fail = (note, x) => ({ ok: false, note, ...(x || {}) })
-const name = String(args.name || '').replace(/[()[\]{}<>]+/g, ' ').replace(/\*/g, 'o').replace(/\s+/g, ' ').trim(), addr0 = String(args.address || '').trim(), det0 = String(args.address_detail || '').trim()
+const name = String(args.name || '').replace(/[()[\]{}<>]+/g, ' ').replace(/\*/g, 'o').replace(/\s+/g, ' ').trim(), addr0 = String(args.address || '').replace(/\s*\(?\s*상세\s*주소\s*없음\s*\)?\s*$/, '').trim(), det0 = String(args.address_detail || '').trim().replace(/^\(?\s*상세\s*주소\s*없음\s*\)?$/, '')
 // 주소에 건물번호가 없고 상세가 번호로 시작하면('…도척로' + '404-6, 101동…') 번호를 주소로 옮긴다(실기 10-29 356764)
 const n0 = key(addr0) ? null : det0.match(/^\s*(\d+(?:-\d+)?)\s*,?\s*/)
 let addr = n0 ? `${addr0} ${n0[1]}` : addr0, det = n0 ? (det0.slice(n0[0].length).trim() || n0[1]) : det0 // 상세가 번호뿐이면 비워지면 저장이 안 돼 폼이 안 닫힌다(실기 11-11 6F4378 '연정길'+'5-5') — 번호를 상세에도 둔다
 const sp = !det && addr.match(/^(.*?(?:로|길)\s*\d+(?:-\d+)?)(?!\d|-\d|(?:번|[가-힣])?길)[\s,]+([^(\s].*)$/)
 if (sp) { addr = sp[1]; det = sp[2] }
+// 상세가 없으면('…길 36 (상세주소 없음)') 더현대가 저장을 말없이 거부한다(실기 12-18 K44362) — 건물번호를 상세에 둔다
+if (!det) det = (key(addr).match(/\d+(?:-\d+)?$/) || [''])[0]
 const cand = (await tabs.list()).filter(t => OF.test(t.url || '') && (!args.tab || t.id === args.tab))
 if (cand.length !== 1) return fail(cand.length ? 'order form ambiguous' : 'no order tab')
 const tab = cand[0].id
@@ -73,7 +75,8 @@ for (let k = 0; k < 3; k++) {
     if (w) await sleep(700)
     tr = await tree()
     const t = textOf(tr)
-    blocks = t.slice(t.indexOf('배송지 추가') + 6).split(/ 선택(?= |$)/).map(s => s.trim()).filter(Boolean)
+    // 저장이 거부되면 폼 글이 목록 뒤에 남아 줄로 세졌다(12-18 '줄 17/15') — 폼 글 앞까지만
+    blocks = t.slice(t.indexOf('배송지 추가') + 6).split(/ 배송지 (?:수정|등록) 배송지 이름/)[0].split(/ 선택(?= |$)/).map(s => s.trim()).filter(Boolean)
     picks = linesOf(tr).filter(l => /\] button "선택"$/.test(l))
     if (blocks.length >= picks.length) blocks.slice(0, picks.length).forEach((b, i) => {
       if (hit >= 0) return
@@ -82,7 +85,7 @@ for (let k = 0; k < 3; k++) {
       if (mEq(who, name) && (zip ? tail.includes(`[${zip}]`) : adOk(tail.replace(/^.*?\]\s*/, ''))) && (!det || masked(tail) || norm(tail).includes(norm(det)) || norm(tail).includes(norm(det.replace(/\s*\([^)]*\)\s*$/, ''))))) hit = i
     })
   }
-  if (hit < 0) return fail(`저장 뒤 목록에 없음(줄 ${blocks.length}/${picks.length})`, { order_tab: tab })
+  if (hit < 0) return fail(`${/받는사람 필수입력/.test(textOf(tr)) ? '저장 거부(폼 남음) — ' : ''}저장 뒤 목록에 없음(줄 ${blocks.length}/${picks.length})`, { order_tab: tab })
   await page.click(idOf(picks[hit])); await sleep(1500)
   const m = (await tree()).match(/^OVERLAY: "배송지 목록[^"]*" .*close ids: \[(\d+)/m)
   if (m) { try { await page.click(parseInt(m[1])) } catch (e) {} await sleep(500) }
