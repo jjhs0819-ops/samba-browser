@@ -404,6 +404,30 @@ def test_결제_뒤_주문_상세로_원가를_다시_계산해_기록한다(reg
 
 
 @respx.mock
+@pytest.mark.parametrize(
+    ('est', 'status'),
+    [
+        (45000, 'ok'),  # 실제가 1,000원 쌈(롯데온 L.POINT 처럼) — 확인필요로 올리지 않는다(12-21)
+        (40000, 'needs_human'),  # 실제가 4,000원 비쌈 — 견적 오차로 올린다
+        (60000, 'needs_human'),  # 실제가 견적의 10% 넘게 쌈 — 잘못 읽었을 수 있어 올린다
+    ],
+)
+def test_견적보다_조금_싸게_결제되면_확인필요로_올리지_않는다(reg, est, status):
+    respx.put(f'{WAVE_API}/orders/A1/sourcing').mock(
+        return_value=httpx.Response(200, json={'ok': True, 'order': WAVE_ORDER})
+    )
+    respx.get(f'{WAVE_API}/orders/A1').mock(return_value=httpx.Response(200, json=WAVE_ORDER))
+    detail = {'source_order_no': 'M-777', 'paid': 44000, 'points_used': 0, 'reward': 0, 'card': '무신사머니'}
+    respx.post(f'{URL}/tool/run_script').mock(return_value=page(detail))
+    respx.post(f'{URL}/tool/progress').mock(return_value=page('ok'))
+    a = agent(reg)
+    a.set_wave(wave_client())
+    a.mark_status = False
+    out = a(assignment(reg, dry_run=False, handoff={'cost': est}))
+    assert out.status == status
+
+
+@respx.mock
 def test_주문_상세에_적립이_없으면_견적의_적립으로_원가를_낸다(reg):
     """ABC 는 적립이 구매확정 뒤 지급돼 상세에 없다 — 견적 적립 1,640 을 빼 57,560(실기 HQ2414)."""
     put = respx.put(f'{WAVE_API}/orders/A1/sourcing').mock(

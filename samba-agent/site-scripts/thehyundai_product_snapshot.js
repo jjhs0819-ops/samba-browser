@@ -81,10 +81,10 @@ if (/login/.test(ou)) return {...base,options,error:'login_required',note:'로�
 if (!OF.test(ou)) return {...base,options,error:'no_checkout',note:'주문서로 못 감: '+ou.slice(0, 80)}
 if (!(await page.waitFor('결제하기', 10000))) return {...base,options,error:'no_checkout',note:'주문서 로딩 실패',order_tab:tid}
 
-// 긴 상품명 잘림 — 본문에서 이음
+// 긴 상품명 잘림 — 본문에서 이음(옵션 중간 '/ 18'에서 잘려도, 12-20)
 let items=[]
 for (let i=0;i<20&&!items.length;i++){await sleep(500); tr=await tree();items=linesOf(tr).filter(l=>/\] checkbox ".* [\d,원]+원 \d+(개[ "]|"$)/.test(l)).map(l=>l.match(/checkbox "([^"]*)"/)[1])
-if (!items.length){const tt=textOf(tr);items=linesOf(tr).map(l=>(l.match(/\] checkbox "([^"]{10,})"$/)||[])[1]).filter(Boolean).map(c=>{const m=tt.split(c)[1]?.match(/[원\d]\s*$/.test(c)?/^\s*(원?\s*\d+개)/:/^(.{0,60}?[\d,]+원(?: [\d,]+원)* \d+개)/);return m&&c+m[1] }).filter(Boolean) }}
+if (!items.length){const tt=textOf(tr);items=linesOf(tr).map(l=>(l.match(/\] checkbox "([^"]{10,})"$/)||[])[1]).filter(Boolean).map(c=>{const r=tt.split(c)[1]||'',m=r.match(/^(.{0,60}?[\d,]+원(?: [\d,]+원)* \d+개)/)||r.match(/^(\s*원?\s*\d+개)/);return m&&c+m[1] }).filter(Boolean) }}
 // N개가 1개씩 N줄로 나뉨(12-18)
 const nm=x=>x.replace(/ [\d,]+원.*$/,''),qOf=x=>num((x.match(/ (\d+)개( |$)/)||[])[1])
 if (!items.length||items.some(x=>nm(x)!==nm(items[0]))) return {...base,options,order_tab:tid,product_tab:null,error:'order_form_mismatch',note:`주문서 불일치: order items ${items.length}`}

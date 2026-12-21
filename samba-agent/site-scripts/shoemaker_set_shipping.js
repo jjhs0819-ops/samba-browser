@@ -15,9 +15,10 @@ const SZ = /(?<![\d.])\d{2,3}(?:\.5)?(?![\d.])/g
 // 흔한 말(하네스 payer._GENERIC_WORDS)
 const GEN = new Set('매장정품 정품 신발 운동화 스니커즈 스니커 남성 여성 남녀공용 공용 커플 키즈 아동 나이키 아디다스 뉴발란스 푸마 반스 컨버스 리복 아식스 휠라 NIKE ADIDAS PUMA VANS CONVERSE REEBOK ASICS FILA 블랙 화이트 그레이 네이비 BLACK WHITE GREY GRAY NAVY'.split(' '))
 // 상품 줄: link "NIKE 코트비전 로우 [IB2998-004]" href=…ProductCode=48761 · '… 사이즈 : 280 수량 : 1'
+// 품번에 띄어쓰기가 있으면('[품번-PUMA WHITE-ARCHIVE GREEN-GUM]') 상품 줄 0개로 멈췄다(12-19·12-21) — 다른 슈마커 스크립트처럼 ] 앞까지
 async function formInfo() {
   const tr = (await page.get({})).tree, tx = (tr.split('PAGE TEXT:')[1] || '').replace(/\s+/g, ' '), seen = new Set()
-  const items = tr.split('PAGE TEXT')[0].split('\n').map(l => l.match(/^\[\d+\] link "([^"]*\[[\w-]+\])" href=\S*ProductCode=(\d+)/i)).filter(m => m && !seen.has(m[0].replace(/^\[\d+\]/, '')) && seen.add(m[0].replace(/^\[\d+\]/, ''))).map(m => {
+  const items = tr.split('PAGE TEXT')[0].split('\n').map(l => l.match(/^\[\d+\] link "([^"]*\[[^\]"]+\])" href=\S*ProductCode=(\d+)/i)).filter(m => m && !seen.has(m[0].replace(/^\[\d+\]/, '')) && seen.add(m[0].replace(/^\[\d+\]/, ''))).map(m => {
     const s = tx.match(new RegExp(esc(m[1]) + ' 사이즈 : (\\S+) 수량 : (\\d+)'))
     return { name: m[1], code: m[2], size: s ? s[1] : '' }
   })

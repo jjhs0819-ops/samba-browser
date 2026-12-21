@@ -190,6 +190,21 @@ def test_옵션을_못_읽었으면_품절이_아니라_확인으로_넘긴다(r
 
 
 @respx.mock
+def test_사이즈_주문인데_단일로만_읽히면_한_번_더_돌린다(reg):
+    """옵션 창이 늦게 열려 '단일'로 읽힌 것 — 선택지에 없다로 바로 멈추지 않고 재시도(실기 12-19 더현대)."""
+    respx.post(f'{URL}/tool/run_script').mock(
+        return_value=page('{"options":["단일"],"coupons":{},"methods":["현대"],"cost":0,"margin_pct":0}')
+    )
+    respx.post(f'{URL}/tool/progress').mock(return_value=page('ok'))
+    mock_accounts()
+    base = assignment(reg)
+    a = base.model_copy(update={'order': ORDER.model_copy(update={'option': '240'})})
+    out = agent(reg, lambda p, m: m(choice='단일', reason='x'))(a)
+    assert '단일로 보였다' in out.reason, out.reason
+    assert (out.status, out.fail_reason) == ('fail', FailReason.UNKNOWN)
+
+
+@respx.mock
 def test_상품_전체_품절_표시면_확정_품절이다(reg):
     respx.post(f'{URL}/tool/run_script').mock(
         return_value=page(

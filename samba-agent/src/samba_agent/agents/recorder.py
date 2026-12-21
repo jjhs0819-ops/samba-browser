@@ -37,6 +37,8 @@ WAVE_UPDATE_SCRIPT = 'samba_update_order'
 
 # 결제 전 견적 원가와 결제 뒤 실제 원가가 이만큼(원) 넘게 다르면 견적 오차로 올린다
 ESTIMATE_GAP_WON = 500
+# 실제가 견적보다 이 비율 안에서 싸면 견적 오차로 올리지 않는다(포인트·즉시할인이 결제 때 더 빠진 것)
+CHEAPER_GAP_RATIO = 0.10
 
 # 되읽어 숫자로 비교할 필드 — 문자열 "89000" 과 숫자 89000 을 같은 값으로 본다
 NUMERIC_FIELDS = ('real_price', 'shipping_fee')
@@ -382,7 +384,11 @@ class RecorderAgent(AgentBase):
         est = a.handoff.get('cost')
         if isinstance(est, int | float) and not isinstance(est, bool) and est > 0:
             gap = cost - float(est)
-            if abs(gap) > ESTIMATE_GAP_WON:
+            # 실제가 견적보다 싼 쪽은 손해가 없다 — 롯데온 L.POINT 처럼 결제 때 더 빠진 몇백~몇천 원으로 확인필요에 올라
+            # 사람이 매번 [확인함]만 눌렀다(실기 12-19 롯데온 2건 -1,692원·-665원). 견적의 10% 넘게 싸면 잘못 읽었을 수 있어 그대로 올린다
+            if gap < 0 and -gap <= float(est) * CHEAPER_GAP_RATIO:
+                self.note('견적 차이', f'견적 {float(est):,.0f}원보다 실제 {cost:,.0f}원으로 {-gap:,.0f}원 쌈 — 정상 처리')
+            elif abs(gap) > ESTIMATE_GAP_WON:
                 self._estimate_gap = gap
                 self.note('⚠ 견적 오차', f'견적 {float(est):,.0f}원 · 실제 {cost:,.0f}원 · 차이 {gap:+,.0f}원 — 견적 스크립트 점검 필요')
         values['real_price'] = cost

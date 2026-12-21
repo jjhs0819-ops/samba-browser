@@ -4811,6 +4811,14 @@ class BuyerAgent(AgentBase):
         # 주문 옵션과 맞는 후보만 남긴다 — 모델이 "가장 가까운 220" 을 골라 230 주문에 220 을 넣을 뻔했다(실기).
         # 맞는 후보가 없으면 품절, 하나면 그대로, 여럿이면 그 안에서만 모델이 고른다
         candidates = self._match_options(options, a.order.option)
+        if not candidates and options == ['단일'] and a.order.option and not _is_free_size(str(a.order.option)):
+            # 더현대: 옵션 창이 늦게 열리면 선택란이 없어 스크립트가 '단일'로 본다(실기 12-19 더현대: 주문 240 ↔ ['단일'],
+            # 같은 상품을 다시 열면 230~260 이 다 보였다) — 못 읽은 것이니 한 번 더 돌린다(그래도 같으면 사람 확인)
+            raise AgentFailure(
+                'fail',
+                f'옵션 창을 못 읽어 단일로 보였다(품절 미확인): 주문 옵션 [{a.order.option}]',
+                FailReason.UNKNOWN,
+            )
         if not candidates:
             strict = source_of(self.spec.name).strict_option
             if sold_out_option_listed(options, a.order.option, strict):
