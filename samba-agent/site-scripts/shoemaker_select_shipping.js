@@ -31,6 +31,8 @@ for (const m of tree.matchAll(/\[(\d+)\] label "([^"]*)"/g)) {
 rows.sort((a, b) => b.sc - a.sc)
 const best = rows[0]
 if (!best || best.sc < 5) {
+  // 주소록 창을 닫고 돌아간다 — 열어 둔 채면 신규 입력 스크립트가 주문서 상품 줄을 못 읽는다('order items 0', 12-21)
+  try { await page.dismissOverlay() } catch (e) { }
   return { ok: false, reason: '주소록에 일치 배송지 없음', candidates: rows.map(r => r.txt) }
 }
 
