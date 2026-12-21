@@ -30,6 +30,9 @@ _log = logging.getLogger(__name__)
 DEFAULT_INTERVAL_S = 60.0
 SCRIPT = 'musinsa_order_return'
 SITE_ID = 'MUSINSA'
+# [12-21] 소싱처 → (화면 스크립트, 이름). 삼바가 item.script·site_name 을 주면 그걸 따른다.
+# 새 소싱처 스크립트는 musinsa_order_return 과 같은 결과 모양(found·items·state·clicked·after_state·fee·login·note)을 돌려준다.
+SITE_SCRIPTS: dict[str, tuple[str, str]] = {SITE_ID: (SCRIPT, '무신사')}
 
 OUT_REQUESTED = 'requested'
 OUT_ALREADY = 'already'
@@ -39,12 +42,21 @@ OUT_BLOCKED = 'blocked'
 OUT_FAILED = 'failed'
 
 _CARDS: dict[str, tuple[Level, str, str]] = {
-    OUT_REQUESTED: ('ok', '무신사 반품 신청함(단순 변심·수거 요청)', '반품카드에서 수거 확인'),
-    OUT_ALREADY: ('ok', '무신사 반품 이미 신청돼 있음', '할 일 없음'),
-    OUT_CONFIRMED: ('warn', '무신사 구매확정이라 반품 버튼 없음', '판매자 문의로 직접 반품'),
+    OUT_REQUESTED: ('ok', '{site} 반품 신청함(단순 변심·수거 요청)', '반품카드에서 수거 확인'),
+    OUT_ALREADY: ('ok', '{site} 반품 이미 신청돼 있음', '할 일 없음'),
+    OUT_CONFIRMED: ('warn', '{site} 구매확정이라 반품 버튼 없음', '판매자 문의로 직접 반품'),
     OUT_BLOCKED: ('warn', '반품 신청 안 누름', '직접 신청'),
     OUT_FAILED: ('bad', '반품 신청 실패', '직접 신청'),
 }
+
+
+def site_of(item: RobotReturnItem) -> tuple[str | None, str]:
+    """반품행 → (화면 스크립트 이름, 소싱처 이름). 스크립트를 모르면 None."""
+    site = (item.source_site or '').strip().upper()
+    known = SITE_SCRIPTS.get(site)
+    script = (item.script or '').strip() or (known[0] if known else None)
+    name = (item.site_name or '').strip() or (known[1] if known else site or '소싱처')
+    return script, name
 
 
 def decide_return(item: RobotReturnItem, screen: dict[str, object] | None) -> tuple[str, str]:
@@ -53,12 +65,12 @@ def decide_return(item: RobotReturnItem, screen: dict[str, object] | None) -> tu
         return OUT_FAILED, '화면 못 읽음(스크립트 결과 없음)'
     note = str(screen.get('note') or '')[:200]
     if screen.get('login') is False:
-        return OUT_FAILED, '무신사 로그인 풀림'
+        return OUT_FAILED, f'{site_of(item)[1]} 로그인 풀림'
     if not screen.get('found'):
         return OUT_FAILED, '주문 화면에 주문번호 없음'
     items = int(screen.get('items') or 0)
     if items != 1:
-        return OUT_BLOCKED, f'무신사 주문 상품줄 {items}개'
+        return OUT_BLOCKED, f'{site_of(item)[1]} 주문 상품줄 {items}개'
     state = str(screen.get('state') or '')
     if screen.get('clicked'):
         if str(screen.get('after_state') or '') == 'already':
@@ -124,11 +136,13 @@ class SourceReturner:
         return done
 
     def _handle(self, item: RobotReturnItem) -> tuple[str, str]:
-        src = self._sources.by_id(SITE_ID)
-        if src is None or (item.source_site or '').upper() != SITE_ID:
-            return OUT_BLOCKED, '무신사 주문이 아님'
+        script, name = site_of(item)
+        site = (item.source_site or '').strip().upper()
+        src = self._sources.by_id(site)
+        if src is None or not script:
+            return OUT_BLOCKED, f'로봇이 반품 신청 화면을 모르는 소싱처({site or "없음"})'
         if item.bundle_count > 1:
-            return OUT_BLOCKED, f'같은 무신사 주문번호 삼바 주문 {item.bundle_count}건(묶음)'
+            return OUT_BLOCKED, f'같은 {name} 주문번호 삼바 주문 {item.bundle_count}건(묶음)'
         profile = resolve_profile(
             src,
             item.account_username,
@@ -139,14 +153,14 @@ class SourceReturner:
             return OUT_BLOCKED, '구매 계정을 정하지 못함'
         ok, detail = self._ensure_login(src, profile)
         if not ok:
-            _log.warning('무신사 로그인 실패 %s profile=%s: %s', item.order_number, profile, detail)
-            return OUT_FAILED, f'무신사 로그인 실패({profile})'
+            _log.warning('%s 로그인 실패 %s profile=%s: %s', name, item.order_number, profile, detail)
+            return OUT_FAILED, f'{name} 로그인 실패({profile})'
         args: dict[str, object] = {
             'source_order_no': item.sourcing_order_number,
             'profile': profile,
             'mode': 'return',
         }
-        screen = self._run_script(SCRIPT, args)
+        screen = self._run_script(script, args)
         _log.info(
             '반품 신청 화면 %s %s %s',
             item.order_number, item.sourcing_order_number,
@@ -156,9 +170,11 @@ class SourceReturner:
 
     def _announce(self, item: RobotReturnItem, outcome: str, reason: str) -> None:
         level, conclusion, todo = _CARDS.get(outcome, _CARDS[OUT_FAILED])
+        name = site_of(item)[1]
+        conclusion = conclusion.format(site=name)
         if outcome in (OUT_BLOCKED, OUT_FAILED) and reason:
             conclusion = f'{conclusion}: {reason}'
-        if not self._notify.card(level, f'{item.order_number} · 무신사 반품', conclusion, todo):
+        if not self._notify.card(level, f'{item.order_number} · {name} 반품', conclusion, todo):
             _log.warning('텔레그램 카드 전송 실패 %s %s', item.order_number, outcome)
 
     def run_forever(
