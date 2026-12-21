@@ -3,7 +3,7 @@
 // 주문상품은 꼭 고른다(사장님 12-07): '주문상품 조회' 창은 상품마다 '주문번호…주문일' 한 덩어리 + '선택' 1개 — 그 주문번호 덩어리의 '선택'을 누르고
 // 칸에 '[ 주문번호 ]'가 들어갔는지 확인한다.
 // '나의 상담내역'에 같은 제목이 이미 있으면 다시 쓰지 않는다(exists). mode=check 는 찾기만 하고 절대 쓰지 않는다.
-// 인자 {source_order_no, profile, mode:'check'|'cancel'} · 반환 {source_order_no, status:'exists'|'sent'|'none'|'failed', note}
+// 인자 {source_order_no, profile, mode:'check'|'cancel'} · 반환 {source_order_no, status:'exists'|'sent'|'none'|'failed', note, answer:'done'|'waiting', refused}
 const nz = s => String(s || '').replace(/\s+/g, ' ').trim()
 const no = nz(args.source_order_no || args.orderNo).replace(/[^0-9A-Za-z]/g, '')
 const mode = args.mode === 'cancel' ? 'cancel' : 'check'
@@ -26,11 +26,19 @@ const has = async () => {
   try { await page.waitFor(/상담내역|로그인/, 10000) } catch (e) {}
   await sleep(1000)
   if (/\/login/i.test(await page.url())) return null
-  return body(await tree()).includes(title)
+  const b = body(await tree()), at = b.indexOf(title)
+  if (at < 0) return false
+  // 목록에 답변이 펼쳐져 보인다(12-21 실측) — '미답변'/'답변완료'와 답변 앞부분을 다음 제목 전까지 읽는다
+  const seg = b.slice(at + title.length, at + title.length + 900).trim().split(/\d{4}-\d\d-\d\d \d\d:\d\d:\d\d/)[0]
+  R.answer = /^.{0,40}답변완료/.test(seg) ? 'done' : 'waiting'
+  R.answer_text = seg.slice(0, 300)
+  // 12-21 실측 거절 문구: '출고 진행 중으로 주문취소가 어려운 점 양해'
+  R.refused = R.answer === 'done' && /취소가 어려|취소가 불가|취소 불가/.test(seg)
+  return true
 }
 const h = await has()
 if (h === null) return done({ ...R, note: '로그인 안 됨' })
-if (h) return done({ ...R, status: 'exists' })
+if (h) return done({ ...R, status: 'exists', note: R.answer === 'done' ? '답변완료: ' + R.answer_text.slice(0, 120) : '미답변' })
 if (mode !== 'cancel') return done({ ...R, status: 'none' })
 await open('https://abcmart.a-rt.com/board/member-counsel/read-inquiry-create-form')
 try { await page.waitFor(/상담유형/, 10000) } catch (e) {}

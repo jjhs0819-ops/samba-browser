@@ -64,6 +64,7 @@ NO_SCREEN_REASON = '로봇이 열지 않는 사이트 — 직접 취소'
 INQUIRY_KEYS: frozenset[str] = frozenset({'abc'})
 INQUIRY_SENT_REASON = '1:1 문의로 취소 요청 남김'
 INQUIRY_EXISTS_REASON = '1:1 문의로 취소 요청 이미 있음'
+INQUIRY_REFUSED_REASON = '1:1 문의 답변: 출고 진행 중이라 취소 불가 — 반품으로 처리'
 # 스크립트 전 키마스터 로그인이 안 된 건 — 사유에 계정 라벨만 적는다(도구 출력은 로그에만, 가려서)
 LOGIN_FAILED_REASON = '소싱처 로그인 실패({label})'
 
@@ -376,7 +377,11 @@ class SourceCanceller:
         if status == 'sent':
             return 'accepted', INQUIRY_SENT_REASON
         if status == 'exists':
-            return 'accepted', INQUIRY_EXISTS_REASON
+            # 12-21: 답변이 '출고 진행 중이라 취소 어려움'이면 기다리지 않고 사람에게(반품으로)
+            if isinstance(res, dict) and res.get('refused') is True:
+                return 'failed', f"{INQUIRY_REFUSED_REASON} {str(res.get('answer_text') or '')[:120]}".strip()
+            note = str(res.get('note') or '') if isinstance(res, dict) else ''
+            return 'accepted', f'{INQUIRY_EXISTS_REASON} ({note})' if note else INQUIRY_EXISTS_REASON
         if item.mode != 'cancel':
             return decide(item, screen)
         note = str(res.get('note') or '') if isinstance(res, dict) else ''

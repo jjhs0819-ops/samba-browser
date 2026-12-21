@@ -127,17 +127,14 @@ def test_결제완료는_취소_가능이고_check_는_누르지_않는다() -> 
     assert out['clicks'] == []
 
 
-def test_사유_변심_주문취소까지_넣고_취소완료로_읽는다() -> None:
+def test_버튼이_있어도_누르지_않고_1대1_문의로_넘긴다() -> None:
+    # 사장님 12-21: ABC 취소는 모두 1:1 문의로 — 12-20 버튼 취소가 사유 선택에서 두 번 막혔다
     out = _run('cancel')
     r = out['r']
-    # 상세 '주문 취소'(25) → '선택'(40) → '변심'(50) → '주문취소'(61). '주문 전체 취소'(24)·닫기 '취소'(60)는 안 누른다
-    assert out['clicks'] == [25, 40, 50, 61]
-    assert out['cancelled'] is True
-    # 사유 아래 칸에 '단순변심'(사장님 12-07)
-    assert out['memo'] == '단순변심'
-    assert r['after_state'] == 'already_cancelled'
-    assert r['need_inquiry'] is False
-    assert '사유 변심 단순변심' in r['note'] and '확인 주문취소' in r['note']
+    assert out['clicks'] == []
+    assert out['cancelled'] is False
+    assert (r['state'], r['buttons']) == ('cancellable', 1)
+    assert r['need_inquiry'] is True
 
 
 def test_시간이_지나_버튼이_없으면_누르지_않고_1대1_문의로_넘긴다() -> None:
@@ -159,10 +156,3 @@ def test_배송중은_문의도_하지_않는다() -> None:
     out = _run('check', state='배송중', button=False)
     assert out['r']['state'] == 'shipped'
     assert out['r']['need_inquiry'] is False
-
-
-def test_환불금액이_0원이면_주문취소를_누르지_않는다() -> None:
-    out = _run('cancel', refund='0')
-    assert out['clicks'] == [25]
-    assert out['cancelled'] is False
-    assert '환불금액 확인 안 됨' in out['r']['note']

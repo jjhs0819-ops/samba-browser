@@ -606,6 +606,7 @@ class _ByName:
 
 def test_ABC는_12_07부터_화면을_열고_버튼이_있으면_누른다():
     # 11-16 'ABC 화면 열지 않음' 지시는 사장님이 12-07 번복
+    # (12-21부터 대본이 버튼이 있어도 need_inquiry=True 를 돌려준다 — 이 시험은 실행기가 대본 판정을 따르는지만 본다)
     wave = _Wave([_item(source_site='GrandStage')])
     script = _ByName({'abc_order_cancel': _screen(clicked=True, after_state='already_cancelled')})
     runner, _ = _runner(wave, script, ledger_account=lambda no: 'b1')  # type: ignore[arg-type]
@@ -789,3 +790,36 @@ def test_bridge_login_홈_주소가_없거나_도구가_실패하면_False다():
     ok, detail = ensure_bridge_login(boom, src, 'buy-1')
     assert not ok
     assert '시간 초과' in detail
+
+
+
+def test_ABC_문의_답변이_취소불가면_기다리지_않고_사람에게():
+    # 12-21 실측 거절 답변: '상품 출고 진행 중으로 주문취소가 어려운 점 양해' → 반품으로
+    wave = _Wave([_item(source_site='GrandStage', mode='check')])
+    script = _ByName(
+        {
+            'abc_order_cancel': _screen(state='shipped', buttons=0, need_inquiry=True),
+            'abc_cancel_inquiry': {
+                'status': 'exists',
+                'answer': 'done',
+                'refused': True,
+                'answer_text': '주문/결제/취소 > 취소 2026.11.30 답변완료 출고 진행 중으로 주문취소가 어려운 점',
+            },
+        }
+    )
+    runner, _ = _runner(wave, script, ledger_account=lambda no: 'b1')  # type: ignore[arg-type]
+    assert runner.run_once() == ['failed']
+    assert '취소 불가' in wave.results[0][2]
+
+
+def test_ABC_문의_미답변이면_계속_기다린다():
+    wave = _Wave([_item(source_site='GrandStage', mode='check')])
+    script = _ByName(
+        {
+            'abc_order_cancel': _screen(state='shipped', buttons=0, need_inquiry=True),
+            'abc_cancel_inquiry': {'status': 'exists', 'answer': 'waiting', 'refused': False, 'note': '미답변'},
+        }
+    )
+    runner, _ = _runner(wave, script, ledger_account=lambda no: 'b1')  # type: ignore[arg-type]
+    assert runner.run_once() == ['accepted']
+    assert wave.results == [('rc_1', 'accepted', '1:1 문의로 취소 요청 이미 있음 (미답변)')]

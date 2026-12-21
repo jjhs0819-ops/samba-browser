@@ -1,7 +1,7 @@
 // ABC마트 주문취소 — 2026-12-07 사장님 시범으로 결제완료 1건 실제 취소.
 // 상세 '주문 취소'(옆 '주문 전체 취소') → create-cancel-claim-form('환불 예상 금액') → '선택' → '변심' → 아래 칸에 '단순변심'
 // → '주문취소'(옆 '취소') → confirm·alert(앱이 자동 '예') → cancel-claim-detail '취소완료'.
-// 결제 직후에만 버튼이 있다. 버튼이 없거나 상품준비중이면 need_inquiry=true — 실행기가 abc_cancel_inquiry 로 1:1 문의를 남긴다(사장님 12-07).
+// 결제완료·상품준비중이면 버튼 유무와 상관없이 need_inquiry=true — 실행기가 abc_cancel_inquiry 로 1:1 문의를 남긴다(사장님 12-07·12-21).
 // mode=check 는 절대 누르지 않는다. mode=cancel 은 VERIFIED·login·found·items==1·state==cancellable·buttons==1 일 때만 1번 누른다.
 // RULES·CONFIRM·VERIFIED 는 cancel_screen.py 의 SITE_RULES·SITE_CONFIRM·SITE_VERIFIED 와 같은 값(드리프트 테스트).
 const RULES = {"segment": ["주문/배송 상세", "주문자 정보"], "items": "(?:입금대기|결제완료|상품준비중|배송준비중|배송중|배송완료|수령완료|취소완료|취소접수)", "buttons": ["주문 취소"], "shipped": ["상품준비중", "배송준비중", "배송중", "배송완료", "수령완료", "픽업준비완료", "구매확정", "교환접수", "반품접수", "반품완료"], "already_cancelled": ["취소완료"], "cancel_pending": ["취소접수", "취소요청"], "cancellable": ["결제완료"]}
@@ -54,7 +54,8 @@ const c = classify(t, await page.url())
 const firstBtns = exact(await labeled(RULES.buttons), RULES.buttons)
 c.buttons = firstBtns.length
 Object.assign(R, { login: c.login, found: c.found, items: c.items, state: c.state, buttons: c.buttons, note: noteOf(c) })
-R.need_inquiry = c.login && c.found && c.items === 1 && ((c.state === 'cancellable' && c.buttons === 0) || (/상품준비중|배송준비중/.test(c.seg) && !/배송중|배송완료|수령완료|픽업준비완료|구매확정|교환|반품/.test(c.seg)))
+// 사장님 12-21: ABC 취소는 버튼이 있어도 모두 1:1 문의로(12-20 버튼 취소가 사유 선택에서 두 번 막힘)
+R.need_inquiry = c.login && c.found && c.items === 1 && (c.state === 'cancellable' || (/상품준비중|배송준비중/.test(c.seg) && !/배송중|배송완료|수령완료|픽업준비완료|구매확정|교환|반품/.test(c.seg)))
 if (mode !== 'cancel' || R.need_inquiry) return done(R)
 if (!VERIFIED) return done({ ...R, note: '조건 미충족 — 미검증 사이트: ' + summary(c) })
 if (!(c.login && c.found && c.items === 1 && c.state === 'cancellable' && c.buttons === 1)) return done({ ...R, note: '조건 미충족 — 누르지 않음: ' + noteOf(c) })
