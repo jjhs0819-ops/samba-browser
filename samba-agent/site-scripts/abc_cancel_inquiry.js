@@ -3,7 +3,7 @@
 // 주문상품은 꼭 고른다(사장님 12-07): '주문상품 조회' 창은 상품마다 '주문번호…주문일' 한 덩어리 + '선택' 1개 — 그 주문번호 덩어리의 '선택'을 누르고
 // 칸에 '[ 주문번호 ]'가 들어갔는지 확인한다.
 // '나의 상담내역'에 같은 제목이 이미 있으면 다시 쓰지 않는다(exists). mode=check 는 찾기만 하고 절대 쓰지 않는다.
-// 인자 {source_order_no, profile, mode:'check'|'cancel'} · 반환 {source_order_no, status:'exists'|'sent'|'none'|'failed', note, answer:'done'|'waiting', refused}
+// 인자 {source_order_no, profile, mode:'check'|'cancel'} · 반환 {source_order_no, status:'exists'|'sent'|'none'|'failed', note, answer:'done'|'waiting', refused, tracking?:{courier, number}}
 const nz = s => String(s || '').replace(/\s+/g, ' ').trim()
 const no = nz(args.source_order_no || args.orderNo).replace(/[^0-9A-Za-z]/g, '')
 const mode = args.mode === 'cancel' ? 'cancel' : 'check'
@@ -34,6 +34,13 @@ const has = async () => {
   R.answer_text = seg.slice(0, 300)
   // 12-21 실측 거절 문구: '출고 진행 중으로 주문취소가 어려운 점 양해'
   R.refused = R.answer === 'done' && /취소가 어려|취소가 불가|취소 불가/.test(seg)
+  // 12-21 실측: 거절 답변에 '운송장번호 CJ대한통운 <번호>' 가 같이 온다 — 택배사 글자와 9~14자리 숫자가
+  // 둘 다 맞을 때만 싣는다(못 뽑으면 송장 없이 '취소거부'만 → 삼바가 가송장 흐름)
+  if (R.refused) {
+    const cm = seg.match(/(CJ\s*대한통운|대한통운|롯데택배|롯데글로벌로지스|한진택배|로젠택배|우체국택배|경동택배|CJ\s*택배)[^0-9]{0,15}(\d[\d-]{8,17}\d)/)
+    const num = cm ? cm[2].replace(/-/g, '') : ''
+    if (cm && /^\d{9,14}$/.test(num)) R.tracking = { courier: cm[1].replace(/\s+/g, ''), number: num }
+  }
   return true
 }
 const h = await has()

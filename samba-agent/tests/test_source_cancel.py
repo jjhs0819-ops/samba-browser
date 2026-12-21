@@ -7,6 +7,7 @@ from samba_agent.failures import FailReason
 from samba_agent.ops.source_cancel import (
     SourceCanceller,
     decide,
+    inquiry_tracking,
     order_no_token_match,
     resolve_profile,
 )
@@ -170,6 +171,7 @@ class _Wave:
         self.states = states or {}
         self.listed: list[set[str] | None] = []
         self.results: list[tuple[str, str, str]] = []
+        self.trackings: list[tuple[str, str | None, str | None]] = []
         self.fail_post = False
 
     def robot_cancels(self, limit: int = 20, sites: set[str] | None = None):
@@ -177,10 +179,20 @@ class _Wave:
         out, self.items = self.items, []
         return out
 
-    def post_robot_cancel_result(self, cancel_id: str, outcome: str, reason: str = '') -> str:
+    def post_robot_cancel_result(
+        self,
+        cancel_id: str,
+        outcome: str,
+        reason: str = '',
+        *,
+        courier: str | None = None,
+        tracking_number: str | None = None,
+    ) -> str:
         if self.fail_post:
             raise WaveError(FailReason.UNKNOWN, '삼바 응답 500', 500)
         self.results.append((cancel_id, outcome, reason))
+        if courier or tracking_number:
+            self.trackings.append((cancel_id, courier, tracking_number))
         return self.states.get(cancel_id, 'done')
 
 
@@ -532,7 +544,7 @@ def test_회신_실패는_다음_건으로_넘어가고_텔레그램은_없다()
         ('cancelled', 'ok', '소싱처 취소 완료', '마켓 취소승인 눌러주세요'),
         ('already_cancelled', 'ok', '소싱처 취소 완료', '마켓 취소승인 눌러주세요'),
         ('accepted', 'warn', '소싱처 취소 접수(판매자 확인 대기)', '확정되면 다시 알림'),
-        ('shipped', 'warn', '이미 발송돼 취소 못 함', '반품 처리 필요'),
+        ('shipped', 'warn', '이미 발송돼 취소 못 함', '삼바가 취소불가 문자·송장 출고(취소 거부) 자동 진행'),
         ('bundle', 'warn', '묶음 주문이라 손대지 않음', '직접 확인'),
         ('failed', 'bad', '자동취소 실패: 로그인 안 됨', '직접 취소'),
     ],
@@ -793,8 +805,8 @@ def test_bridge_login_홈_주소가_없거나_도구가_실패하면_False다():
 
 
 
-def test_ABC_문의_답변이_취소불가면_기다리지_않고_사람에게():
-    # 12-21 실측 거절 답변: '상품 출고 진행 중으로 주문취소가 어려운 점 양해' → 반품으로
+def test_ABC_문의_답변이_취소불가인데_송장이_없으면_발송으로_회신만():
+    # 12-21 실측 거절 답변: '상품 출고 진행 중으로 주문취소가 어려운 점 양해' → 소싱처 발송(취소거부)
     wave = _Wave([_item(source_site='GrandStage', mode='check')])
     script = _ByName(
         {
@@ -808,8 +820,44 @@ def test_ABC_문의_답변이_취소불가면_기다리지_않고_사람에게()
         }
     )
     runner, _ = _runner(wave, script, ledger_account=lambda no: 'b1')  # type: ignore[arg-type]
-    assert runner.run_once() == ['failed']
+    assert runner.run_once() == ['shipped']
     assert '취소 불가' in wave.results[0][2]
+    assert '답변에 송장 없음' in wave.results[0][2]
+    assert wave.trackings == []
+
+
+def test_ABC_문의_답변이_취소불가고_송장이_있으면_송장을_같이_회신한다():
+    # 12-21 사장님: 거절 답변에 온 운송장으로 삼바가 취소불가 문자 → 출고(취소 거부)
+    wave = _Wave([_item(source_site='GrandStage', mode='check')])
+    script = _ByName(
+        {
+            'abc_order_cancel': _screen(state='shipped', buttons=0, need_inquiry=True),
+            'abc_cancel_inquiry': {
+                'status': 'exists',
+                'answer': 'done',
+                'refused': True,
+                'answer_text': '답변완료 택배사로 이동중으로 주문취소가 어려운 점 … 운송장번호 CJ대한통운 689012345678',
+                'tracking': {'courier': 'CJ대한통운', 'number': '6890-1234-5678'},
+            },
+        }
+    )
+    runner, _ = _runner(wave, script, ledger_account=lambda no: 'b1')  # type: ignore[arg-type]
+    assert runner.run_once() == ['shipped']
+    assert wave.trackings == [('rc_1', 'CJ대한통운', '689012345678')]
+    assert 'CJ대한통운 689012345678' in wave.results[0][2]
+
+
+@pytest.mark.parametrize(
+    'tracking',
+    [
+        {'courier': '', 'number': '689012345678'},
+        {'courier': 'CJ대한통운', 'number': '1234'},
+        {'courier': 'CJ대한통운', 'number': '12345678901234567'},
+        'CJ대한통운 689012345678',
+    ],
+)
+def test_답변_송장이_이상하면_싣지_않는다(tracking):
+    assert inquiry_tracking({'tracking': tracking}) is None
 
 
 def test_ABC_문의_미답변이면_계속_기다린다():

@@ -622,15 +622,28 @@ class WaveClient:
         items = body.get('items', []) if isinstance(body, dict) else []
         return [RobotCancelItem.model_validate(it) for it in items]
 
-    def post_robot_cancel_result(self, cancel_id: str, outcome: str, reason: str = '') -> str:
+    def post_robot_cancel_result(
+        self,
+        cancel_id: str,
+        outcome: str,
+        reason: str = '',
+        *,
+        courier: str | None = None,
+        tracking_number: str | None = None,
+    ) -> str:
         """취소 시도 결과를 회신한다. 돌려주는 값은 전이 후 행 state(done·retry·wait_confirm …).
 
         행이 claimed 가 아니면 삼바는 아무것도 반영하지 않고 현재 state(pending·skipped 등)를 그대로 준다.
+        courier·tracking_number: 12-21 ABC 1:1 문의 거절 답변에서 읽은 송장(shipped 때만, 없으면 안 보냄).
         """
+        payload: dict[str, object] = {'outcome': outcome, 'reason': reason}
+        if courier and tracking_number:
+            payload['courier'] = courier
+            payload['tracking_number'] = tracking_number
         body = self._request(
             'POST',
             f'/robot-cancels/{cancel_id}/result',
-            json={'outcome': outcome, 'reason': reason},
+            json=payload,
         )
         return str(body.get('state', '')) if isinstance(body, dict) else ''
 
