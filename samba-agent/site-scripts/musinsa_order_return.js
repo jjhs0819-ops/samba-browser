@@ -4,7 +4,7 @@
 const RULES = { segment: ['주문 상품 \\d+개', '결제 정보'], items: '주문 상품 (\\d+)개', already: ['반품 요청', '반품 접수', '반품 처리 중', '반품 완료', '반품 철회', '수거 요청', '수거 중', '교환 요청', '교환 처리 중', '교환 완료', '환불 완료', '취소 완료'], confirmed: ['구매 확정'], notyet: ['결제 완료', '상품 준비 중', '배송 준비 중', '배송중', '배송 중'], ready: ['배송 완료'] }
 const BTN = '반품 요청'
 const REASON = '단순 변심 (상품이 필요 없어짐)'
-const METHOD = '수거 요청'
+const METHOD = /^수거\s*요청/
 const nz = s => String(s || '').replace(/\s+/g, ' ').trim()
 const no = nz(args.source_order_no).replace(/[^0-9A-Za-z]/g, '')
 const mode = args.mode === 'return' ? 'return' : 'check'
@@ -59,7 +59,7 @@ await sleep(1200)
 t = await tree()
 const url = await page.url()
 if (!url.includes('/order/claim/return/' + no)) return done({ ...R, clicked: false, note: '반품 화면 아님 — 멈춤 · ' + url.replace(/^https?:\/\/[^/]+/, '').split('?')[0] })
-const pick = async label => { const e = elems(await tree()).filter(x => x.role === 'radio' && x.t === label); if (e.length !== 1) return false; await page.click(e[0].id); await sleep(700); return true }
+const pick = async label => { const e = elems(await tree()).filter(x => x.role === 'radio' && (label.test ? label.test(x.t) : x.t === label)); if (e.length !== 1) return false; await page.click(e[0].id); await sleep(700); return true }
 const submitOf = es => es.filter(e => /^button$/.test(e.role) && /^반품 요청하기 \(/.test(e.t))
 // 2) 상품 줄 체크박스(전체 선택 제외)는 1개여야 한다 · 선택 0개면 1번 체크
 const boxes = elems(t).filter(e => e.role === 'checkbox' && !e.t)
