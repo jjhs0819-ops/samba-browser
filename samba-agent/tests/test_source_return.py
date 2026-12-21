@@ -120,3 +120,23 @@ def test_login_failure_skips_script():
     w = _Wave([_item()])
     _runner(w, lambda n, a: calls.append(a), login_ok=False).run_once()
     assert calls == [] and w.posted[0][1] == sr.OUT_FAILED
+
+
+def test_server_script_and_name_win():
+    """[12-21] 삼바가 준 화면 스크립트·소싱처 이름을 따른다(새 소싱처 확장)."""
+    seen = {}
+
+    def script(name, args):
+        seen['name'] = name
+        return _screen(clicked=True, after_state='already')
+
+    w = _Wave([_item(script='musinsa_order_return_v2', site_name='무신사')])
+    _runner(w, script).run_once()
+    assert seen['name'] == 'musinsa_order_return_v2' and w.posted[0][1] == sr.OUT_REQUESTED
+
+
+def test_unknown_site_is_blocked_without_script():
+    calls = []
+    w = _Wave([_item(source_site='THEHYUNDAI')])
+    _runner(w, lambda n, a: calls.append(a)).run_once()
+    assert calls == [] and w.posted[0][1] == sr.OUT_BLOCKED

@@ -350,6 +350,9 @@ class RobotReturnItem(BaseModel):
     product_name: str | None = None
     bundle_count: int = 1
     attempts: int = 0
+    # [12-21] 삼바가 정한 화면 스크립트·소싱처 이름(없으면 로봇 기본표 SITE_SCRIPTS)
+    script: str | None = None
+    site_name: str | None = None
 
 
 class WaveClient:
