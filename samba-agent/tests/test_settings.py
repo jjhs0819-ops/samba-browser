@@ -46,6 +46,8 @@ def test_실패_사유는_스펙_9종에_결제_중단·주문서_소실·결제
         'cost_changed',
         'money_insufficient',
         'market_cancelled',
+        # 2026-12-21 사람만 로그인하는 소싱처(롯데온) 로그인 풀림 — 대기 후 다음 정각 재시도
+        'login_required',
     }
 
 

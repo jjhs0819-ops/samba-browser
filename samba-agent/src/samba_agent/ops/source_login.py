@@ -10,10 +10,12 @@ Buyer 와 다른 점: 계정 전환 간격(_ACCOUNT_SWITCH_GAP_S)·`<key>_signed
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from collections.abc import Callable
 
+from samba_agent.agents.base import split_page_dialogs
 from samba_agent.agents.buyer import (
     _LOGIN_BUSY_WORDS,
     _LOGIN_SETTLE_MS,
@@ -28,7 +30,7 @@ from samba_agent.sources import Source
 _log = logging.getLogger(__name__)
 
 # 브릿지 도구 1건을 부르고 결과 본문을 돌려주는 호출자(`BridgeClient.call(...).result`). 실패는 BridgeError
-ToolCaller = Callable[..., str]
+ToolCaller = Callable[..., str]  # (도구 이름, /, **인자) — 도구 인자에 name 이 있어도 겹치지 않게 첫 자리는 위치 전용
 # 로그인 도우미가 부르는 도구 — __main__ 의 cancel 레인 허용 목록에 그대로 넣는다
 LOGIN_TOOLS: tuple[str, ...] = ('new_tab', 'switch_tab', 'wait', 'login', 'close_tab')
 # 앱 new_tab 출력('ok: tab <id>')에서 탭 id — Buyer._open_home 과 같은 규칙
@@ -85,6 +87,9 @@ def ensure_bridge_login(tool: ToolCaller, src: Source, label: str) -> tuple[bool
     """
     if not src.home:
         return False, f'소싱처 첫 페이지 주소가 표에 없다: {src.id}'
+    if src.manual_login:
+        # 사람만 로그인하는 소싱처(롯데온) — 아이디·비번을 넣지 않고 로그인 여부만 본다(2026-12-21)
+        return manual_signed_in(tool, src, label)
     opened: list[str] = []
     try:
         return _login_check(tool, src.home, label, opened)
@@ -96,3 +101,16 @@ def ensure_bridge_login(tool: ToolCaller, src: Source, label: str) -> tuple[bool
                 tool('close_tab', id=tab_id)
             except BridgeError:
                 pass  # 이미 닫혔거나 못 닫아도 로그인 결과는 바꾸지 않는다
+
+
+def manual_signed_in(tool: ToolCaller, src: Source, label: str) -> tuple[bool, str]:
+    """`<key>_signed_in` 스크립트로 로그인 여부만 본다 — 아이디·비번은 넣지 않는다. (로그인됨, 설명)."""
+    try:
+        raw = tool('run_script', name=src.signed_in_script, args=json.dumps({'profile': label}, ensure_ascii=False))
+        out = json.loads(split_page_dialogs(str(raw))[0])
+    except (BridgeError, ValueError) as e:
+        return False, mask_login_output(f'로그인 확인 실패: {e}')
+    if isinstance(out, dict) and out.get('signed_in') is True:
+        return True, '이미 로그인돼 있음'
+    note = out.get('note') if isinstance(out, dict) else None
+    return False, f'로그인 필요({label}) — 자동 로그인 안 하는 소싱처, 사람이 로그인해야 한다' + (f' ({note})' if note else '')

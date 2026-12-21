@@ -26,4 +26,7 @@ class FailReason(StrEnum):
     MONEY_INSUFFICIENT = 'money_insufficient'
     # 결제 직전 마켓 취소요청 확인 — 고객이 취소했다, 결제하지 않는다(삼바가 마켓 취소승인, 사용자 2026-10-23)
     MARKET_CANCELLED = 'market_cancelled'
+    # 사람만 로그인할 수 있는 소싱처(롯데온)의 로봇 프로필 로그인이 풀렸다 — 아이디·비번을 넣지 않고 멈춘다.
+    # 사람이 다시 로그인하면 다음 정각에 다시 집는다(2026-12-21)
+    LOGIN_REQUIRED = 'login_required'
     UNKNOWN = 'unknown'

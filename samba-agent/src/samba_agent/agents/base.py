@@ -52,6 +52,7 @@ _NO_REPAIR_REASONS = frozenset(
     {
         FailReason.CAPTCHA,
         FailReason.PERMISSION_DENIED,
+        FailReason.LOGIN_REQUIRED,
         FailReason.BRIDGE_DOWN,
         FailReason.DUPLICATE,
         FailReason.PAY_INTERRUPTED,

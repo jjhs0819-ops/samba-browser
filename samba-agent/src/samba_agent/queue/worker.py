@@ -14,12 +14,14 @@ from datetime import UTC, datetime, timedelta, timezone
 
 from samba_agent.agents.contracts import OrderRef
 from samba_agent.failures import FailReason
+from samba_agent.ops import login_state
 from samba_agent.ops.events import EventLog
 from samba_agent.ops.masking import mask_text
 from samba_agent.ops.tracing import run_metadata, traced
 from samba_agent.queue.db import PAY_STARTED_STEP, Job, JobQueue
 from samba_agent.agents.payer import FORCE_MONEY_MARK
 from samba_agent.queue.tabs import TabJanitor
+from samba_agent.sources import default_sources
 from samba_agent.supervisor.approval import resume_command
 from samba_agent.wave.flags import auto_cancel_evidence
 
@@ -462,6 +464,34 @@ class Worker:
         self.d.report(job, f'{job.order_no} 처리 중 오류로 사람에게 넘긴다 — {masked}')
         return self.d.queue.get_by_id(job.id)  # type: ignore[return-value]
 
+    def _login_required(self, job: Job, out: dict) -> Job:
+        """사람만 로그인하는 소싱처(롯데온)의 로봇 로그인이 풀려 멈췄다 — 주문을 '대기'로 돌린다(2026-12-21).
+
+        needs_human 으로 두면 로봇이 다시 집지 않아 사람이 하나씩 재접수해야 했다. failed 로 닫으면 자동 수집이
+        다시 집는데, 풀린 동안은 수집이 그 소싱처를 건너뛰고(login_state.blocked) 지킴이가 로그인을 확인하면 다음
+        정각에 다시 산다. 결제 전 단계라 재결제 위험은 없다. 슬랙 알림은 처음 풀렸을 때 한 번(그 뒤 6시간마다)
+        """
+        self.d.queue.finish(job.id, 'failed', error=str(FailReason.LOGIN_REQUIRED))
+        source = default_sources().by_id(str(job.options.get('source') or '')) if job.options else None
+        reason = _failed_reason(out)
+        m = re.search(r'로그인 필요\(([^)]+)\)', reason)
+        account = m.group(1) if m else (source.buy_accounts[0] if source and source.buy_accounts else '')
+        label = source.label if source else str(job.options.get('source') or '소싱처')
+        event: str | None = None
+        if source is not None:
+            try:
+                event = login_state.mark(source.id, False, account=account, note=f'구매 중 확인 {job.order_no}')
+            except OSError:
+                _log.exception('로그인 상태 기록 실패 %s', source.id)
+        self.d.report(job, f'{job.order_no} {label} 로그인 필요({account}) — 대기, 로그인되면 다음 정각에 다시 산다')
+        if event == 'down' and self.d.alert is not None:
+            try:
+                since = login_state.get(source.id).get('since') if source is not None else None
+                self.d.alert(login_state.down_text(label, account, since))
+            except Exception:  # noqa: BLE001 — 알림 실패가 큐를 막으면 안 된다
+                _log.exception('로그인 풀림 알림 실패 %s', job.order_no)
+        return self.d.queue.get_by_id(job.id)  # type: ignore[return-value]
+
     def _apply(self, job: Job, out: dict) -> Job:
         """그래프 결과를 큐와 슬랙에 옮긴다."""
         interrupts = out.get('__interrupt__') or []
@@ -508,6 +538,8 @@ class Worker:
             job,
             f'{job.order_no} {outcome}' + (f' — 사유 {fail}' if fail else ' — 완료'),
         )
+        if str(fail or '') == str(FailReason.LOGIN_REQUIRED) and not self.d.dry_run:
+            return self._login_required(job, out)
         title = ALERT_REASONS.get(str(fail or '')) if outcome == 'needs_human' else None
         if title and self.d.alert is not None:
             try:
