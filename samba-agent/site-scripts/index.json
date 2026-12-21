@@ -790,6 +790,14 @@
     ]
   },
   {
+    "name": "lotteon_signed_in",
+    "host": "lotteon.com",
+    "description": "롯데온 로그인 여부(주문/배송 내역이 보이면 로그인, 로그인 화면이면 풀림) — {signed_in, note}. 아이디·비번은 넣지 않는다",
+    "params": [
+      "profile — 계정 프로필"
+    ]
+  },
+  {
     "name": "lotteon_confirm_shipping",
     "host": "lotteon.com",
     "description": "롯데온 선물 주문서 새 배송지 저장·선택완료·빠른 선물, 주문서 되읽기",
