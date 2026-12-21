@@ -20,15 +20,15 @@ if (!pno) return {options:[],error:'no_product',note:'no product number'}
 const product_url=`https://hi.thehyundai.com/product/${pno}`
 const tid=tabId(await tabs.open({...P,url:product_url }))
 if (tid) await tabs.switch(tid)
-if (!(await page.waitFor('구매하기', 12000))) return {options:[],error:'no_product',note:'상품 화면 안 열림',product_tab:tid, product_url}
+if (!(await page.waitFor(/구매하기|일시품절|판매 ?종료/, 12000))) return {options:[],error:'no_product',note:'상품 화면 안 열림',product_tab:tid, product_url}
 const product_name=String(await page.title()).replace(/\s*\|\s*더현대Hi\s*$/, '').trim()
-const base={ coupons: {}, methods: [], cost: null, product_url, product_no: pno, product_name,product_tab:tid}
+const base={coupons:{},methods:[],cost:null, product_url, product_no: pno, product_name,product_tab:tid}
 let tr=await tree()
-if (linesOf(tr).some(l=>/link "로그인" href=\/login/.test(l))) return {...base,options: [],error:'login_required',note:'로그인 안 됨'}
+if (linesOf(tr).some(l=>/link "로그인" href=\/login/.test(l))) return {...base,options:[],error:'login_required',note:'로그인 안 됨'}
 const t0=textOf(tr)
-if (/일시품절|품절된 상품|판매종료|판매 종료/.test(t0.split('상세정보')[0])) return {...base,options: [], sold_out: true,error:'sold_out',note:'전체 품절'}
+if (/\] button "(일시품절|판매 ?종료)"/.test(tr)||/일시품절|품절된 상품|판매 ?종료/.test(t0.split('상세정보')[0])) return {...base,options:[], sold_out: true,error:'sold_out',note:'전체 품절'}
 
-if (!linesOf(tr).some(l=>/\] button "구매하기"$/.test(l))) return {...base,options: [],note:'buy button not found'}
+if (!linesOf(tr).some(l=>/\] button "구매하기"$/.test(l))) return {...base,options:[],note:'buy button not found'}
 
 const combo=async name=>(await find(name)).find(l=>new RegExp(`\\] combobox "${name}"`).test(l))
 const optionsOf=async ()=>linesOf(await tree({selector:'[role=listbox], [class*=option]'})).filter(l=>/\] option "/.test(l)).map(l=>({id:idOfLine(l), t: l.match(/option "([^"]*)"/)[1].trim() }))
@@ -44,14 +44,14 @@ boxes=linesOf(await tree()).map(l=>(l.match(/\] combobox "([^"]+)"/)||[])[1]).fi
 if (!boxes.length){open=open||(await find('바로구매')).some(l=>/\] button "바로구매"$/.test(l));await sleep(500)}
 }
 if (boxes.length > 1) boxes=boxes.filter(n=>n!=='옵션을 선택해 주세요.')
-if (!boxes.length&&!open) return {...base,options: [],error:'no_checkout',note:'옵션 창 안 열림'}
+if (!boxes.length&&!open) return {...base,options:[],error:'no_checkout',note:'옵션 창 안 열림'}
 let options=[], picked=[]
 if (!boxes.length) {
 options=['단일']
 if (want&&!/단일|free|one/i.test(want)) return {...base,options,note:'size not available: '+want}
 } else {
 if (boxes.length>1&&wantParts.length>boxes.length){const k=wantParts.length-boxes.length+1;wantParts.splice(0,k,wantParts.slice(0,k).join('/'))}
-if (boxes.length!==wantParts.length&&boxes.length!==1) return {...base,options: [],note:`option shape ${boxes.length} boxes vs '${want}'`}
+if (boxes.length!==wantParts.length&&boxes.length!==1) return {...base,options:[],note:`option shape ${boxes.length} boxes vs '${want}'`}
 const parts=boxes[0]==='옵션을 선택해 주세요.'?[want]:boxes.length===1?[wantParts[wantParts.length - 1]]:wantParts
 for (let i=0;i<boxes.length; i++) {
 const box=await combo(boxes[i])
@@ -61,14 +61,13 @@ let opts=await optionsOf()
 for (let k=0;k<6&&!opts.length;k++){await sleep(500); opts=await optionsOf()}
 const prefix=picked.length?picked.join('/')+'/':''
 options=opts.map(o=>prefix+o.t)
-if (!opts.length) return {...base,options: [],note:'no options'}
+if (!opts.length) return {...base,options:[],note:'no options'}
 const hit=pickBy(opts, parts[i])
 if (!hit) return {...base,options,note:opts.every(o=>/품절/.test(o.t))?'all options sold out':`size not available: ${want}`}
 await page.click(hit.id);await sleep(900)
 picked.push(hit.t)
 }
 }
-// 증가 연타는 4개→7개(11-12)
 for (let i=1;i<qty;i++){const plus=(await find('증가')).find(l=>/\] button "증가"$/.test(l));if (!plus) break;await page.click(idOfLine(plus));await sleep(1200)}
 const sheet=await tree()
 if (boxes.length&&!/총 [\d,]+원/.test(sheet.match(/^OVERLAY: "([^"]*)"/m)?.[1]||textOf(sheet))) return {...base,options,note:'옵션 선택 미반영'}
