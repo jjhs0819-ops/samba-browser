@@ -64,15 +64,28 @@ NO_SCREEN_REASON = '로봇이 열지 않는 사이트 — 직접 취소'
 INQUIRY_KEYS: frozenset[str] = frozenset({'abc'})
 INQUIRY_SENT_REASON = '1:1 문의로 취소 요청 남김'
 INQUIRY_EXISTS_REASON = '1:1 문의로 취소 요청 이미 있음'
+INQUIRY_REFUSED_REASON = '1:1 문의 답변: 출고 진행 중이라 취소 불가'
 # 스크립트 전 키마스터 로그인이 안 된 건 — 사유에 계정 라벨만 적는다(도구 출력은 로그에만, 가려서)
 LOGIN_FAILED_REASON = '소싱처 로그인 실패({label})'
+
+def inquiry_tracking(res: dict[str, object]) -> tuple[str, str] | None:
+    """1:1 문의 거절 답변에서 대본이 뽑은 송장 → (택배사, 번호). 택배사 글자·9~14자리 숫자가 둘 다 맞을 때만."""
+    t = res.get('tracking')
+    if not isinstance(t, dict):
+        return None
+    courier = str(t.get('courier') or '').strip()
+    number = re.sub(r'[\s-]', '', str(t.get('number') or ''))
+    if not courier or not re.fullmatch(r'\d{9,14}', number):
+        return None
+    return courier, number
+
 
 # outcome → (level, 결론, 할일). failed 의 결론은 사유를 붙인다
 _CARDS: dict[str, tuple[Level, str, str]] = {
     'cancelled': ('ok', '소싱처 취소 완료', '마켓 취소승인 눌러주세요'),
     'already_cancelled': ('ok', '소싱처 취소 완료', '마켓 취소승인 눌러주세요'),
     'accepted': ('warn', '소싱처 취소 접수(판매자 확인 대기)', '확정되면 다시 알림'),
-    'shipped': ('warn', '이미 발송돼 취소 못 함', '반품 처리 필요'),
+    'shipped': ('warn', '이미 발송돼 취소 못 함', '삼바가 취소불가 문자·송장 출고(취소 거부) 자동 진행'),
     'bundle': ('warn', '묶음 주문이라 손대지 않음', '직접 확인'),
     'failed': ('bad', '자동취소 실패', '직접 취소'),
 }
@@ -241,6 +254,8 @@ class SourceCanceller:
         self._profiles = profiles
         self._ensure_login = ensure_login
         self._ledger_account = ledger_account
+        # 12-21: 1:1 문의 거절 답변에서 읽은 송장(행 id → (택배사, 번호)) — 회신에 같이 싣는다
+        self._tracking: dict[str, tuple[str, str]] = {}
         self._sites = sites
         self._sources = sources or default_sources()
         self._limit = limit
@@ -273,8 +288,14 @@ class SourceCanceller:
             if not self._enabled(item.source_site):
                 continue
             outcome, reason = self._handle(item)
+            trk = self._tracking.pop(item.id, None)
             try:
-                state = self._wave.post_robot_cancel_result(item.id, outcome, reason)
+                if trk is not None and outcome == 'shipped':
+                    state = self._wave.post_robot_cancel_result(
+                        item.id, outcome, reason, courier=trk[0], tracking_number=trk[1]
+                    )
+                else:
+                    state = self._wave.post_robot_cancel_result(item.id, outcome, reason)
             except WaveError as e:
                 _log.warning('취소 결과 회신 실패 %s %s: %s', item.id, outcome, e)
                 continue
@@ -376,7 +397,16 @@ class SourceCanceller:
         if status == 'sent':
             return 'accepted', INQUIRY_SENT_REASON
         if status == 'exists':
-            return 'accepted', INQUIRY_EXISTS_REASON
+            # 12-21: 답변이 '출고 진행 중이라 취소 어려움'이면 소싱처 발송(shipped)으로 회신 — 삼바가
+            # 고객 '취소불가안내' 문자 → 답변 속 송장으로 마켓 출고(취소 거부)까지 이어 한다(사장님 12-21).
+            if isinstance(res, dict) and res.get('refused') is True:
+                trk = inquiry_tracking(res)
+                if trk is not None:
+                    self._tracking[item.id] = trk
+                tail = f' · 송장 {trk[0]} {trk[1]}' if trk else ' · 답변에 송장 없음'
+                return 'shipped', f'{INQUIRY_REFUSED_REASON}{tail}'
+            note = str(res.get('note') or '') if isinstance(res, dict) else ''
+            return 'accepted', f'{INQUIRY_EXISTS_REASON} ({note})' if note else INQUIRY_EXISTS_REASON
         if item.mode != 'cancel':
             return decide(item, screen)
         note = str(res.get('note') or '') if isinstance(res, dict) else ''
