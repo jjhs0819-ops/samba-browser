@@ -67,7 +67,8 @@ sources:
     home: https://www.lotteon.com/
     login_host: lotteon.com
     status: active
-    # 2026-12-21 로봇은 롯데온에 아이디·비번을 넣지 않는다 — 저장값을 롯데온이 거부하고(확장앱 09-04 확인) 넣을수록 누적 차단.
+    # 2026-12-21 로봇은 롯데온에 아이디·비번을 넣지 않는다 — 롯데온 로그인 화면에 클라우드플레어 보안확인(Turnstile)이 붙어
+    # (loginCaptchaEnabled=true, 확인 전엔 '로그인하기'가 막힘) 로봇이 넣고 눌러도 로그인이 안 된다. 보안확인은 사람만 한다.
     # 로그인이 풀리면 lotteon_signed_in 으로 확인만 하고 멈춰 슬랙으로 알린다. 사장님이 buy-1 프로필에서 로그인하면 다음 정각부터 다시 산다
     manual_login: true
     # 2026-10-16 본 인스턴스(무신사와 같은 승인 흐름, 설계서 §0 "전부 직배"): 원작자의 샵백 경유(entry_route: shopback)·
