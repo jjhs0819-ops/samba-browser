@@ -661,7 +661,7 @@ def main() -> None:
         cbridge = bridge.scoped(['run_script', 'run_js', *LOGIN_TOOLS]).with_lane('cancel')
 
         def _cancel_login(src: Source, label: str) -> tuple[bool, str]:
-            return ensure_bridge_login(lambda name, **a: cbridge.call(name, **a).result, src, label)
+            return ensure_bridge_login(lambda tool_name, /, **a: cbridge.call(tool_name, **a).result, src, label)
 
         def _cancel_script(name: str, args: dict[str, object]) -> dict[str, object] | None:
             """`<key>_order_cancel` 을 부르고 출력 JSON 을 돌려준다. 스크립트가 없거나 깨지면 None(→ failed)."""
@@ -729,7 +729,7 @@ def main() -> None:
             rbridge = bridge.scoped(['run_script', 'run_js', *LOGIN_TOOLS]).with_lane('return')
 
             def _return_login(src: Source, label: str) -> tuple[bool, str]:
-                return ensure_bridge_login(lambda name, **a: rbridge.call(name, **a).result, src, label)
+                return ensure_bridge_login(lambda tool_name, /, **a: rbridge.call(tool_name, **a).result, src, label)
 
             def _return_script(name: str, args: dict[str, object]) -> dict[str, object] | None:
                 try:

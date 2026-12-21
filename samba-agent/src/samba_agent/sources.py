@@ -57,6 +57,10 @@ class Source(BaseModel):
     # True 면 로그인 도구가 로그인 상태를 못 알아볼 때 `<key>_signed_in` 으로 다시 본다
     # (로그인해도 상단에 '로그인' 링크가 남는 슈마커 — 2026-09-26)
     signed_in_check: bool = False
+    # True 면 로봇이 이 소싱처에 아이디·비밀번호를 넣지 않는다 — 로그인이 풀렸으면 `<key>_signed_in` 으로 확인만 하고
+    # 멈춘다(롯데온 2026-12-21: 로그인 화면에 클라우드플레어 보안확인이 붙어 확인 전엔 로그인 버튼이 막힌다 —
+    # 보안확인은 로봇이 풀지 않는다). 사람이 로봇 프로필에서 로그인하면 다음 정각에 다시 산다
+    manual_login: bool = False
     # 사이트 '간편결제'에 등록된 카드사 — 견적 줄에 카드가 없으면 이 카드로 보고 청구할인을 반영한다(슈마커 = 현대카드)
     easy_pay_card: str | None = None
     # True 면 계정 비교를 `<key>_quick_price`(상품 페이지의 계정별 할인가·최대 적립)로 먼저 해 가장 싼 계정 하나만
@@ -196,6 +200,10 @@ class Source(BaseModel):
     @property
     def product_id_re(self) -> re.Pattern[str] | None:
         return re.compile(self.product_id) if self.product_id else None
+
+    @property
+    def signed_in_script(self) -> str:
+        return f'{self.key}_signed_in'
 
     @property
     def snapshot_script(self) -> str:

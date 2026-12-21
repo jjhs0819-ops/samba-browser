@@ -67,6 +67,10 @@ sources:
     home: https://www.lotteon.com/
     login_host: lotteon.com
     status: active
+    # 2026-12-21 로봇은 롯데온에 아이디·비번을 넣지 않는다 — 롯데온 로그인 화면에 클라우드플레어 보안확인(Turnstile)이 붙어
+    # (loginCaptchaEnabled=true, 확인 전엔 '로그인하기'가 막힘) 로봇이 넣고 눌러도 로그인이 안 된다. 보안확인은 사람만 한다.
+    # 로그인이 풀리면 lotteon_signed_in 으로 확인만 하고 멈춰 슬랙으로 알린다. 사장님이 buy-1 프로필에서 로그인하면 다음 정각부터 다시 산다
+    manual_login: true
     # 2026-10-16 본 인스턴스(무신사와 같은 승인 흐름, 설계서 §0 "전부 직배"): 원작자의 샵백 경유(entry_route: shopback)·
     # 선물하기(gift_unless_poison)·SSG 교차 비교(cross_with: SSG)는 쓰지 않는다 — 샵백·SSG 계정이 금고에 없고,
     # 배송은 무신사처럼 고객 직배다. 다시 켜려면 원작자 행(upstream sources.yaml)의 세 줄을 되살린다

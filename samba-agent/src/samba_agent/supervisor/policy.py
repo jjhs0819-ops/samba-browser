@@ -11,6 +11,7 @@ KIND_OF_STAGE = {'buy': 'buyer', 'pay': 'payer', 'record': 'recorder', 'verify':
 NO_RETRY_REASONS = frozenset(
     {
         FailReason.PERMISSION_DENIED,
+        FailReason.LOGIN_REQUIRED,
         FailReason.DUPLICATE,
         FailReason.CAPTCHA,
         FailReason.MARGIN,

@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 
 from samba_agent.agents.contracts import OrderRef
 from samba_agent.failures import FailReason
+from samba_agent.ops import login_state
 from samba_agent.queue.db import JobQueue
 from samba_agent.wave.client import WaveClient, WaveError, WaveOrder, flag_text
 
@@ -165,6 +166,11 @@ class Intake:
             if order.wave_key in handled or self._already_queued(order):
                 skipped_live += 1
                 continue
+            if self._login_blocked(str(order.source or '')):
+                # 사람만 로그인하는 소싱처(롯데온)의 로봇 로그인이 풀려 있다 — 접수하지 않고 기다린다.
+                # 지킴이가 로그인을 확인하면 다음 바퀴에 접수된다(2026-12-21)
+                skipped_live += 1
+                continue
             if self._max_new and enqueued + unsupported >= self._max_new:
                 break
             handled.add(order.wave_key)
@@ -190,6 +196,18 @@ class Intake:
         return IntakeReport(
             seen=seen, enqueued=enqueued, skipped_live=skipped_live, unsupported=unsupported
         )
+
+    @staticmethod
+    def _login_blocked(source: str) -> bool:
+        """로그인 풀림으로 최근 확인된 소싱처인가. 기록을 못 읽으면 막지 않는다."""
+        if not source:
+            return False
+        try:
+            from samba_agent.sources import default_sources
+
+            return login_state.blocked(default_sources().normalize(source) or source)
+        except (OSError, ValueError):
+            return False
 
     def _ask_lookup(self, wave_order: WaveOrder) -> None:
         """소싱처가 없고 상품명으로 추정도 못 한 주문 — 판매자상품코드 읽기를 한 번 요청한다."""

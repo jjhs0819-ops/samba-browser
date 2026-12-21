@@ -2135,6 +2135,9 @@ class BuyerAgent(AgentBase):
         host = urlparse(product_url).hostname or ''
         if not host or host == (urlparse(self._home()).hostname or ''):
             return False
+        # 사람만 로그인하는 소싱처는 어떤 도메인에서도 아이디·비번을 넣지 않는다(롯데온 2026-12-21)
+        if source_of(self.spec.name).manual_login:
+            return False
         opened: list[str] = []
         try:
             out = self.tool('new_tab', url=f'https://{host}/', profile=account)
@@ -2185,6 +2188,9 @@ class BuyerAgent(AgentBase):
         # 계정 이름의 프로필로 탭을 연다 — 저장 스크립트도 같은 profile 인자를 받아 그 세션에서 돈다
         self._open_home(account, opened)
         self.tool('wait', ms=_LOGIN_SETTLE_MS)
+        if source_of(self.spec.name).manual_login:
+            self._manual_login_check(account)
+            return
         out = self.tool('login', accountLabel=account).strip()
         # 계정 여럿을 동시에 돌려 앱이 바쁠 때 홈이 다 뜨기 전에 불리면 로그인 상태도 입력칸도 못 본다
         # (실기 2026-09-26: 로그인된 계정 4개가 모두 'fields not found'. 2026-09-28: 'host unknown'·
@@ -2217,6 +2223,26 @@ class BuyerAgent(AgentBase):
             'needs_human',
             f'로그인 실패({account}): {mask_text(out[:120])}',
             FailReason.PERMISSION_DENIED,
+        )
+
+    def _manual_login_check(self, account: str) -> None:
+        """사람만 로그인하는 소싱처(롯데온) — 아이디·비번은 넣지 않고 `<key>_signed_in` 으로 로그인 여부만 본다.
+
+        풀렸으면 LOGIN_REQUIRED 로 멈춘다. 큐는 이 주문을 '대기'로 돌려(다시 집을 수 있게) 사람이 로그인하면
+        다음 정각에 다시 산다(2026-12-21: 롯데온 로그인 화면의 클라우드플레어 보안확인 때문에 로봇 로그인은 버튼이 막혀 실패한다)
+        """
+        for attempt in (1, 2):
+            if self._site_signed_in(account):
+                self.note('로그인', f'{account} — 로그인돼 있음(자동 로그인 안 하는 소싱처)')
+                return
+            if attempt == 1:
+                # 페이지가 덜 떠 '모름'으로 읽혔을 수 있다 — 한 번만 더 본다(헛경보로 주문을 세우지 않게)
+                self.tool('wait', ms=_LOGIN_SETTLE_MS * 2)
+        raise AgentFailure(
+            'needs_human',
+            f'로그인 필요({account}): 로봇은 {source_of(self.spec.name).label}에 아이디·비번을 넣지 않는다 — '
+            f'삼바브라우저 {account} 프로필에서 로그인하면 다음 정각에 다시 산다',
+            FailReason.LOGIN_REQUIRED,
         )
 
     def _site_signed_in(self, account: str) -> bool:
