@@ -85,10 +85,9 @@ await page.click(sb[0].id)
 steps.push('제출 ' + sb[0].t)
 await sleep(2000)
 t = await tree()
-if (/하시겠습니까|할까요|하시겠어요/.test(body(t))) {
-  const ok = elems(t).filter(e => !pre.has(e.id) && /^(button)$/.test(e.role) && /^(확인|반품 요청하기|요청하기|반품 요청)$/.test(e.t))
-  if (ok.length === 1) { await page.click(ok[0].id); steps.push('확인창 ' + ok[0].t); await sleep(2000) } else steps.push('확인창 버튼 ' + ok.length + '개 — 안 누름')
-}
+// [12-21] 확인창 글이 '바로 환불이 제한되어 일반 환불로…'처럼 질문이 아닐 때도 있다 → 새로 생긴 버튼으로 판단
+const ok = elems(t).filter(e => !pre.has(e.id) && /^(button)$/.test(e.role) && /^(확인|반품 요청하기|요청하기|반품 요청)$/.test(e.t))
+if (ok.length === 1) { await page.click(ok[0].id); steps.push('확인창 ' + ok[0].t); await sleep(2000) } else if (ok.length || /하시겠|할까요/.test(body(t))) steps.push('확인창 버튼 ' + ok.length + '개 — 안 누름')
 // 5) 상세를 다시 읽어 반품 상태가 됐는지
 for (const id of opened.splice(0)) { try { await tabs.close(id) } catch (e) {} }
 await open('https://www.musinsa.com/order/order-detail/' + no)
