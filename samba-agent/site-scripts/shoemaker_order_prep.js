@@ -70,10 +70,13 @@ if (smBtn) { const b = amounts(await text()); await page.click(idOf(smBtn)); awa
 
 // 1) 쿠폰 — 할인액(원 또는 %×상품가격)이 가장 큰 것 하나
 const cLink = lines(await page.get({ selector: 'a[href*="openUseCoupon"]' }))[0]
+let noCoupon = false
 if (cLink) {
   await page.click(idOf(cLink))
-  // 창이 안 뜨면 죽은 주문서(더 새 주문서가 열렸다)
-  if (!await until(async () => lines(await page.get({ selector: '#UseCoupon' })).some(l => /button "적용"/.test(l)), 3000)) return { ok: false, note: 'order form stale', why: 'coupon popup did not open' }
+  // 창이 안 뜨면 쿠폰 불가 상품(안내창만 뜬다) 또는 죽은 주문서 — 포인트 창으로 가린다
+  noCoupon = !await until(async () => lines(await page.get({ selector: '#UseCoupon' })).some(l => /button "적용"/.test(l)), 3000)
+}
+if (cLink && !noCoupon) {
   await sleep(300) // 목록이 늦게 찰 수 있다
   const pop = lines(await page.get({ selector: '#UseCoupon' }))
   // 숨은 체크박스는 라벨로 — 같은 이름은 하나로
@@ -100,11 +103,12 @@ if (cLink) {
 }
 
 // 2) 포인트 — 모두 사용 → 적용
-let points_balance = 0
+let points_balance = 0, alive = false
 const pLink = lines(await page.get({ selector: 'a[href*="openUsePoint"]' }))[0]
 if (pLink) {
   await page.click(idOf(pLink))
   const pop = await until(async () => { const p = await page.get({ selector: '#UsePoint' }); return /보유 포인트 : [\d,]+/.test(p.tree) && p }, 4000)
+  alive = !!pop
   const pl = pop ? lines(pop) : []
   points_balance = pop ? num(((pop.tree.split('PAGE TEXT:')[1] || '').match(/보유 포인트 : ([\d,]+)/) || [])[1]) : 0
   const all = pl.find(l => /button "모두 사용"/.test(l))
@@ -118,6 +122,11 @@ if (pLink) {
     const close = pl.find(l => /button "(취소|닫기)"/.test(l))
     if (close) await page.click(idOf(close))
   }
+}
+
+if (noCoupon) {
+  if (!alive) return { ok: false, note: 'order form stale', why: 'coupon and point popup did not open' }
+  notes.push('coupon not usable')
 }
 
 // 정돈 뒤에도 같은 주문서인가

@@ -3226,9 +3226,11 @@ class BuyerAgent(AgentBase):
                 FailReason.UNKNOWN,
             )
         if not out.get('ok'):
+            why = str(out.get('why') or '')[:120]
+            detail = str(out.get('note') or '')[:80] + (f' ({why})' if why else '')
             raise AgentFailure(
                 'needs_human',
-                f'주문서 정돈 실패: {mask_text(str(out.get("note") or "")[:80])}',
+                f'주문서 정돈 실패: {mask_text(detail)}',
                 FailReason.UNKNOWN,
             )
         used = _as_float(out.get('points_used'))
