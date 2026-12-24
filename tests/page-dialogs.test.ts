@@ -16,8 +16,10 @@ import {
   formatDialogNote,
   installDialogHandler,
   isAutomationActive,
+  isPreapprovedConfirm,
   pageWhere
 } from '../src/main/browser/dialogs'
+import { markHuman } from '../src/main/browser/human-activity'
 
 describe('decideDialog', () => {
   it('자동화가 아닐 때 사람이 보는 탭의 첫 대화상자는 손대지 않는다', () => {
@@ -186,7 +188,7 @@ describe('DialogRepeatTracker', () => {
 })
 
 // 가짜 webContents — debugger 메시지를 흘려 보내고, 보낸 CDP 명령과 '-cancel-dialogs' 를 센다
-function fakeWebContents(): {
+function fakeWebContents(url = 'https://example.com/'): {
   wc: WebContents
   debuggerEvents: EventEmitter
   commands: Array<{ method: string; params?: unknown }>
@@ -201,7 +203,7 @@ function fakeWebContents(): {
   })
   const wc = Object.assign(wcEvents, {
     isDestroyed: () => false,
-    getURL: () => 'https://example.com/',
+    getURL: () => url,
     debugger: Object.assign(debuggerEvents, {
       sendCommand: async (method: string, params?: unknown) => {
         commands.push({ method, params })
@@ -313,5 +315,81 @@ describe('pageWhere', () => {
 
   it('URL 이 아니면 ? 로 둔다', () => {
     expect(pageWhere({ getURL: () => '' })).toBe('?')
+  })
+})
+
+describe('미리 승인된 확인창(롯데온 주문취소 문구 하나)', () => {
+  const URL_OK =
+    'https://www.lotteon.com/p/order/claim/cancellation/orderCancellationAccept?odNo=1&odSeq=1&procSeq=1'
+  const MSG = '선택한 1개 상품을 취소할까요?'
+
+  async function run(opts: {
+    url?: string
+    message?: string
+    type?: string
+    mode?: 'read_only' | 'guard' | 'full'
+    automation?: boolean
+    human?: boolean
+  }): Promise<{ accepts: unknown[]; asked: string[] }> {
+    const f = fakeWebContents(opts.url ?? URL_OK)
+    const asked: string[] = []
+    if (opts.human) markHuman(f.wc, Date.now(), 'pointer')
+    installDialogHandler(f.wc, {
+      isAutomationActive: () => opts.automation ?? true,
+      mode: () => opts.mode ?? 'guard',
+      confirm: async (m) => {
+        asked.push(m)
+        return false
+      },
+      onMessage: () => undefined,
+      repeats: new DialogRepeatTracker()
+    })
+    f.debuggerEvents.emit('message', {}, 'Page.javascriptDialogOpening', {
+      type: opts.type ?? 'confirm',
+      message: opts.message ?? MSG
+    })
+    await flush()
+    await flush()
+    return {
+      accepts: f.commands
+        .filter((c) => c.method === 'Page.handleJavaScriptDialog')
+        .map((c) => (c.params as { accept: boolean }).accept),
+      asked
+    }
+  }
+
+  it('guard 모드에서도 묻지 않고 예 한다', async () => {
+    expect(await run({})).toEqual({ accepts: [true], asked: [] })
+  })
+
+  it('문구나 화면이 조금이라도 다르면 예전처럼 묻는다', async () => {
+    const others = [
+      { message: '선택한 2개 상품을 취소할까요?' },
+      { message: '선택한 1개 상품을 취소할까요? 취소 수수료가 있습니다.' },
+      { message: '결제하시겠습니까?' },
+      { url: 'https://www.lotteon.com/p/order/orderSheet/one/payments' },
+      { url: 'https://www.lotteon.com.evil.kr/p/order/claim/cancellation/orderCancellationAccept' },
+      { url: 'http://www.lotteon.com/p/order/claim/cancellation/orderCancellationAccept' },
+      { type: 'beforeunload' }
+    ]
+    for (const o of others) {
+      const r = await run(o)
+      expect(r.accepts, JSON.stringify(o)).toEqual([false])
+      expect(r.asked, JSON.stringify(o)).toHaveLength(1)
+    }
+  })
+
+  it('사람이 방금 쓰던 탭이면 묻는다', async () => {
+    expect((await run({ human: true })).asked).toEqual([MSG])
+  })
+
+  it('read_only 는 묻지도 않고 취소하고, 자동화가 아니면 손대지 않는다', async () => {
+    expect(await run({ mode: 'read_only' })).toEqual({ accepts: [false], asked: [] })
+    expect(await run({ automation: false })).toEqual({ accepts: [], asked: [] })
+  })
+
+  it('다른 화면이 끼워 넣은 프레임의 확인창은 승인하지 않는다', () => {
+    expect(isPreapprovedConfirm('confirm', MSG, URL_OK, URL_OK)).toBe(true)
+    expect(isPreapprovedConfirm('confirm', MSG, URL_OK, 'https://ads.example.com/')).toBe(false)
   })
 })

@@ -2,7 +2,7 @@
 // 상세는 /p/order/claim/orderDetail?odNo= 직접 주소. 선물 주문(giftBoxDetail)은 대상이 아니다.
 // mode=check 는 절대 누르지 않는다. mode=cancel 은 VERIFIED·login·found·items==1·state==cancellable·buttons==1 일 때만 1번 누른다.
 // 판정 규칙(RULES·CONFIRM·VERIFIED)은 samba_agent/ops/cancel_screen.py 의 SITE_RULES·SITE_CONFIRM·SITE_VERIFIED 와 같은 값 — 드리프트 테스트가 비교한다.
-// 앱은 자동화 모드에서 confirm() 을 자동 '예' 한다(dialogs.ts).
+// 마지막 confirm '선택한 1개 상품을 취소할까요?' 는 앱이 미리 승인된 문구로 자동 '예' 한다(dialogs.ts PREAPPROVED_CONFIRMS, 사장님 승인 12-24). 다른 confirm 은 guard 모드면 사람 승인 카드를 기다린다.
 const RULES = {"segment": ["주문 상세 \\d{4}\\.\\d{2}\\.\\d{2}", "배송정보"], "items": "수량 \\d+", "buttons": ["취소하기"], "shipped": ["배송진행중", "배송중", "배송완료", "구매확정", "반품하기", "교환하기", "출고"], "already_cancelled": ["취소완료"], "cancel_pending": ["취소요청", "취소접수", "취소신청"], "cancellable": ["결제완료", "상품준비중"]}
 const CONFIRM = ["취소요청"]
 const VERIFIED = true
@@ -74,6 +74,23 @@ for (let i = 0; i < 12 && !win; i++) {
   if (w) { opened.push(w.id); await tabs.switch(w.id); win = true }
 }
 const pick = async (labels, roles) => { const es = (await labeled(labels)).filter(e => labels.some(l => e.t === l || e.t.startsWith(l))); for (const r of roles) { const f = es.find(e => e.role === r); if (f) return f } return es[0] }
+// 동의 칸이 실제로 켜졌는가 — 클릭이 'ok' 여도 안 켜질 때가 있다(12-24 실측: 체크박스 클릭은 value="off" 그대로, 글자(label) 클릭은 "on")
+const AGREE = '주문취소, 결제 서비스 이용 동의'
+const agreed = async () => {
+  const ls = String((await page.get({ query: AGREE })).tree || '').split('PAGE TEXT')[0].split('\n').filter(l => /^\[\d+\] checkbox /.test(l) && l.includes('"' + AGREE + '"'))
+  return ls.length === 1 && / value="on"/.test(ls[0])
+}
+// 이미 켜져 있으면 누르지 않는다(다시 누르면 꺼진다). 글자 → 체크박스 순으로 누르고, 켜진 것을 볼 때까지 잠깐씩 기다린다
+const agree = async () => {
+  if (await agreed()) return true
+  for (const role of ['label', 'checkbox', 'clickable']) {
+    const e = (await labeled([AGREE])).find(x => x.role === role && x.t === AGREE)
+    if (!e) continue
+    await page.click(e.id)
+    for (let i = 0; i < 4; i++) { await sleep(500); if (await agreed()) return true }
+  }
+  return false
+}
 if (!win) steps.push('취소 창 못 찾음 · 화면 ' + await peek())
 else {
   try { await page.waitFor(/사유선택|취소 접수/, 10000) } catch (e) {}
@@ -86,10 +103,14 @@ else {
     if (s1) { await page.click(s1.id); await sleep(800) }
     const o1 = await pick(['구매 의사 없어짐'], ['option', 'listitem', 'clickable', 'button'])
     if (o1) { await page.click(o1.id); steps.push('사유 구매 의사 없어짐'); await sleep(800) }
-    const ag = await pick(['주문취소, 결제 서비스 이용 동의'], ['checkbox', 'label', 'clickable'])
-    if (ag) { await page.click(ag.id); steps.push('동의'); await sleep(600) }
+    const ag = await agree()
+    steps.push(ag ? '동의 체크 확인' : '동의 체크 안 됨')
     const fin = exact(await labeled(CONFIRM), CONFIRM)
-    if (o1 && ag && fin.length === 1 && body(await tree()).includes('사유선택 구매 의사 없어짐')) { await page.click(fin[0].id); steps.push('확인 ' + fin[0].t); await sleep(3500) }
+    if (o1 && ag && fin.length === 1 && body(await tree()).includes('사유선택 구매 의사 없어짐')) {
+      // 앱이 '물어보고 진행' 모드면 confirm 이 사람 승인 카드를 기다리는 동안 클릭이 오류로 끝난다 — 이유를 남기고 상세를 다시 읽는다
+      try { await page.click(fin[0].id); steps.push('확인 ' + fin[0].t) } catch (e) { steps.push('확인 ' + fin[0].t + ' 뒤 응답 없음(앱 확인 카드 대기 가능): ' + mask(String((e && e.message) || e)).slice(0, 100)) }
+      await sleep(3500)
+    }
     else steps.push('사유·동의·버튼 확인 안 됨 — 안 누름(버튼 ' + fin.length + ') · 화면 ' + await peek())
   }
 }

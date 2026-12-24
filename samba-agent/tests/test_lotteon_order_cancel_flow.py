@@ -47,13 +47,13 @@ RUNNER = r"""
 const fs = require('fs')
 const [file, cfgJson] = process.argv.slice(1)
 const cfg = JSON.parse(cfgJson)
-const S = { screen: 'detail', popup: false, open: false, reason: false, agree: false, submitted: false, clicks: [], opens: 0 }
+const S = { screen: 'detail', popup: false, open: false, reason: false, agree: cfg.agreeAtStart, submitted: false, clicks: [], opens: 0 }
 const tree = (url, elems, text) => 'URL: ' + url + '\nINTERACTIVE ELEMENTS:\n' + elems.join('\n') + '\n\nPAGE TEXT:\n' + text
 const cur = () => {
   if (S.screen === 'detail') return S.submitted
     ? tree(cfg.detailUrl, ['[25] button "취소현황"'], cfg.after)
     : tree(cfg.detailUrl, ['[24] button "전체 주문 취소"', '[25] button "취소하기"'], cfg.before)
-  const el = ['[100] textbox "취소사유 선택"', '[120] checkbox "주문취소, 결제 서비스 이용 동의"', '[130] button "취소"', '[131] button "취소요청"']
+  const el = ['[100] textbox "취소사유 선택"', '[120] checkbox "주문취소, 결제 서비스 이용 동의" name=checkbox value="' + (S.agree ? 'on' : 'off') + '"', '[121] label "주문취소, 결제 서비스 이용 동의"', '[130] button "취소"', '[131] button "취소요청"']
   if (S.open) el.push('[110] option "구매 의사 없어짐"', '[111] option "주문 실수"')
   return tree(cfg.cancelUrl, el, cfg.claim.replace('{reason}', S.reason ? '구매 의사 없어짐 ' : ''))
 }
@@ -73,8 +73,11 @@ const page = {
     if (S.screen === 'detail' && id === 25 && !S.submitted) S.popup = cfg.popup
     else if (S.screen === 'claim' && id === 100) S.open = true
     else if (S.screen === 'claim' && id === 110 && S.open) { S.reason = true; S.open = false }
-    else if (S.screen === 'claim' && id === 120) S.agree = !S.agree
-    else if (S.screen === 'claim' && id === 131) S.submitted = S.reason && S.agree
+    else if (S.screen === 'claim' && (id === 120 || id === 121)) { if (cfg.agreeIds.includes(id)) S.agree = !S.agree }
+    else if (S.screen === 'claim' && id === 131) {
+      if (cfg.confirmBlocks) throw new Error('page did not respond (busy or blocked by a dialog)')
+      S.submitted = S.reason && S.agree
+    }
     return 'ok'
   },
 }
@@ -91,7 +94,14 @@ new AF('args', 'page', 'tabs', 'sleep', fs.readFileSync(file, 'utf8'))(cfg.args,
 """
 
 
-def _run(mode: str, *, popup: bool = True) -> dict:
+def _run(
+    mode: str,
+    *,
+    popup: bool = True,
+    agree_ids: tuple[int, ...] = (121,),
+    agree_at_start: bool = False,
+    confirm_blocks: bool = False,
+) -> dict:
     assert NODE
     cfg = {
         'detailUrl': DETAIL_URL,
@@ -100,6 +110,9 @@ def _run(mode: str, *, popup: bool = True) -> dict:
         'after': AFTER_TEXT,
         'claim': CLAIM_TEXT,
         'popup': popup,
+        'agreeIds': list(agree_ids),
+        'agreeAtStart': agree_at_start,
+        'confirmBlocks': confirm_blocks,
         'args': {'source_order_no': NO, 'profile': 'buy-1', 'mode': mode, 'reason_text': '단순 변심'},
     }
     out = subprocess.run(
@@ -125,8 +138,8 @@ def test_결제완료는_취소_가능이고_check_는_누르지_않는다() -> 
 def test_새_창에서_사유_동의_취소요청까지_넣고_취소완료로_읽는다() -> None:
     out = _run('cancel')
     r = out['r']
-    # 상세 '취소하기'(25) → 새 창: 사유칸(100) → '구매 의사 없어짐'(110) → 동의(120) → '취소요청'(131)
-    assert out['clicks'] == [25, 100, 110, 120, 131]
+    # 상세 '취소하기'(25) → 새 창: 사유칸(100) → '구매 의사 없어짐'(110) → 동의 글자(121) → '취소요청'(131)
+    assert out['clicks'] == [25, 100, 110, 121, 131]
     assert out['submitted'] is True
     assert r['after_state'] == 'already_cancelled'
     assert '사유 구매 의사 없어짐' in r['note'] and '확인 취소요청' in r['note']
@@ -142,3 +155,30 @@ def test_새_창이_안_뜨면_아무것도_더_누르지_않는다() -> None:
     assert out['submitted'] is False
     assert '취소 창 못 찾음' in out['r']['note']
     assert out['r']['after_state'] == 'cancellable'
+
+
+def test_글자로_안_켜지면_체크박스를_누른다() -> None:
+    out = _run('cancel', agree_ids=(120,))
+    assert out['clicks'] == [25, 100, 110, 121, 120, 131]
+    assert out['submitted'] is True
+
+
+def test_동의가_안_켜지면_취소요청을_누르지_않는다() -> None:
+    # 2026-12-24 실측: 클릭은 ok 인데 value="off" 그대로라 '동의해주세요.' 알림만 뜨고 실패했다
+    out = _run('cancel', agree_ids=())
+    assert 131 not in out['clicks']
+    assert '동의 체크 안 됨' in out['r']['note']
+    assert out['r']['after_state'] == 'cancellable'
+
+
+def test_이미_켜진_동의는_다시_누르지_않는다() -> None:
+    out = _run('cancel', agree_at_start=True)
+    assert out['clicks'] == [25, 100, 110, 131]
+    assert out['submitted'] is True
+
+
+def test_확인창이_승인을_기다리면_성공으로_읽지_않고_이유를_남긴다() -> None:
+    out = _run('cancel', confirm_blocks=True)
+    assert out['submitted'] is False
+    assert out['r']['after_state'] == 'cancellable'
+    assert '앱 확인 카드 대기 가능' in out['r']['note']
