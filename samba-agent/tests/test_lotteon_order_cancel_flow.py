@@ -4,6 +4,8 @@
 상세 '취소하기' → **새 창** /p/order/claim/cancellation/orderCancellationAccept('취소 접수' · '전체 선택 (1/1)')
 → 입력칸 '취소사유 선택' → 목록 '구매 의사 없어짐' → '주문취소, 결제 서비스 이용 동의' → '취소요청'
 → confirm '선택한 1개 상품을 취소할까요?' → alert '주문이 취소되었어요' → 상세 '취소완료'.
+2026-12-24 실측: 동의 체크박스 클릭은 ok 여도 value="off" 그대로라 '동의해주세요.' 알림만 떴고, 글자(label) 클릭은 "on".
+confirm 은 앱이 그 문구만 자동 '예' 한다(dialogs.ts PREAPPROVED_CONFIRMS, 사장님 승인 12-24).
 예전 스크립트는 원래 창에서 확인 버튼('취소 신청')을 찾아 늘 '확인 버튼 후보 0개'로 멈췄다(성공 0건).
 """
 
@@ -182,3 +184,8 @@ def test_확인창이_승인을_기다리면_성공으로_읽지_않고_이유�
     assert out['submitted'] is False
     assert out['r']['after_state'] == 'cancellable'
     assert '앱 확인 카드 대기 가능' in out['r']['note']
+
+
+def test_앱_저장_한도_8000자를_넘지_않는다() -> None:
+    # 넘으면 save_script 가 거절해 옛 스크립트가 그대로 돈다(src/shared/site-scripts.ts SITE_SCRIPT_CODE_MAX)
+    assert len(SCRIPT.read_text(encoding='utf-8')) <= 8000
