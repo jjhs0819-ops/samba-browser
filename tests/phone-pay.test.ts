@@ -627,6 +627,117 @@ describe('롯데카드 앱카드(lottecard)', () => {
     expect(sw.pairs?.map((p) => p.vaultProvider)).toEqual(['lottecard', 'other'])
   })
 
+  // --- 로카페이 7.0(2026-12-24 앱 업데이트) 새 화면 — 실기 2026-12-27 A24 uiautomator 좌표 그대로 --------------
+
+  const at = (
+    id: number,
+    text: string,
+    [l, t, r, b]: [number, number, number, number],
+    extra: Partial<PhoneElement> = {}
+  ): PhoneElement =>
+    el(id, text, {
+      className: 'android.widget.TextView',
+      clickable: false,
+      bounds: { l, t, r, b },
+      center: { x: Math.round((l + r) / 2), y: Math.round((t + b) / 2) },
+      ...extra
+    })
+  const v7 = (cards: PhoneElement[]): PhoneScreen => ({
+    ...screen(APP, [
+      at(1, '로카페이', [68, 120, 265, 192], { resourceId: rid('tv_title') }),
+      at(2, '국내', [320, 131, 380, 182]),
+      ...cards,
+      at(20, '숫자 코드', [763, 1012, 919, 1146], {
+        className: 'android.widget.Button',
+        clickable: true,
+        resourceId: rid('tv_number_code_pay')
+      }),
+      at(21, '3', [531, 1518, 597, 1578], { resourceId: rid('tv_card_count') }),
+      at(22, 'SKYPASS롯데 플래티넘 체크카드', [248, 1609, 866, 1659], { resourceId: rid('tv_subtitle') })
+    ]),
+    width: 1080,
+    height: 2340
+  })
+  const v7Sky = v7([
+    at(9, 'SKYPASS롯데 플래티넘 체크카드', [231, 303, 741, 371]),
+    at(10, '5131', [764, 303, 849, 371]),
+    at(12, 'LOCA Professional', [992, 396, 1080, 464])
+  ])
+  const v7Loca = v7([
+    at(9, 'SKYPASS롯데 플래티넘 체크카드', [0, 396, 216, 464]),
+    at(10, '5131', [79, 396, 164, 464]),
+    at(11, 'LOCA Professional', [303, 303, 670, 371]),
+    at(12, '9417', [693, 303, 778, 371]),
+    at(13, '모바일 교통 이용하기', [344, 833, 804, 880]),
+    at(14, '렉스몬드 X DIGILOCA', [983, 396, 1080, 464])
+  ])
+  const v7Rex = v7([
+    at(9, 'LOCA Professional', [0, 396, 123, 464]),
+    at(10, '9417', [29, 396, 114, 464]),
+    at(11, '렉스몬드 X DIGILOCA', [290, 303, 683, 371]),
+    at(12, '9462', [706, 303, 791, 371])
+  ])
+  const v7End = v7([
+    at(9, '렉스몬드 X DIGILOCA', [0, 396, 140, 464]),
+    at(10, '9462', [38, 396, 123, 464]),
+    at(11, '카드 등록', [498, 455, 693, 516])
+  ])
+  const v7Code = screen(APP, [
+    at(1, '숫자코드 입력', [0, 1404, 1080, 1470], { resourceId: rid('tv_secure_key_title') }),
+    ...digits.map((d, i) => el(10 + i, '', { contentDesc: d })),
+    el(28, '', { contentDesc: '한 글자 삭제' }),
+    el(30, '', { contentDesc: '확인' })
+  ])
+
+  it('7.0 화면: 가운데 카드만 선택 카드로 읽는다(옆 카드의 잘린 이름·번호는 버린다)', () => {
+    const sw = LC.swipeCard
+    if (!sw) throw new Error('swipeCard 없음')
+    expect(swipeSelectedCard(v7Sky, sw)).toBe('SKYPASS롯데 플래티넘 체크카드 5131')
+    expect(swipeSelectedCard(v7Loca, sw)).toBe('LOCA Professional 9417')
+    expect(swipeSelectedCard(v7Rex, sw)).toBe('렉스몬드 X DIGILOCA 9462')
+    expect(swipeSelectedCard(v7End, sw)).toBe('카드 등록')
+    expect(swipeSelectedCard(v7Code, sw)).toBeNull()
+  })
+
+  it('7.0 화면: 렉스몬드 카드까지 쓸어 고른 뒤에만 코드·비밀번호(other 항목)를 넣는다', async () => {
+    const h = harness({
+      screens: [v7Sky, v7Loca, v7Rex, v7Code, v7Code, v7Code, v7Code, password, done]
+    })
+    withCodeKeypad(h)
+    const r = await runPayApproval(
+      h.deps,
+      request({ provider: 'lottecard', code: '7826101', cardHint: '렉스몬드', vaultProvider: 'other' })
+    )
+    expect(r).toEqual({ ok: true })
+    // 두 번 모두 다음 카드(오→왼)
+    expect(h.swipes).toHaveLength(2)
+    expect(h.swipes.every((s) => s.from.x > s.to.x)).toBe(true)
+    expect(h.taps[0].slice(1)).toEqual([841, 1079])
+    // 코드 7자리 뒤 [확인](30)을 한 번만
+    expect(h.taps).toHaveLength(9)
+    expect(h.taps[8][2]).toBe(3030)
+    expect(h.tapPassword).toHaveBeenCalledTimes(1)
+    expect(h.tapPassword.mock.calls[0][0]).toMatchObject({ provider: 'other' })
+    expect(h.steps.some((s) => s.label.includes('렉스몬드 X DIGILOCA 9462'))).toBe(true)
+  })
+
+  it('7.0 화면: 지나친 카드는 왼쪽으로 되돌아 고르고, 없는 카드면 결제하지 않는다', async () => {
+    const back = harness({ screens: [v7End, v7Rex, v7Loca, v7Code] })
+    withCodeKeypad(back)
+    await runPayApproval(back.deps, request({ provider: 'lottecard', code: '7826101' }))
+    expect(back.swipes).toHaveLength(2)
+    expect(back.swipes[1].from.x).toBeLessThan(back.swipes[1].to.x)
+
+    const none = harness({ screens: [v7Sky] })
+    const r = await runPayApproval(
+      none.deps,
+      request({ provider: 'lottecard', code: '7826101', cardHint: '없는카드' })
+    )
+    expect(r.reason).toBe('card-not-found')
+    expect(none.taps).toEqual([])
+    expect(none.tapPassword).not.toHaveBeenCalled()
+  })
+
   it('매핑·계정 호스트가 있다', () => {
     expect(LC.appOnly).toBe(true)
     expect(LC.launchActivity).toContain('AppCardActivity')

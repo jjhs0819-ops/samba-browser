@@ -115,6 +115,10 @@ export interface SwipeCardSpec {
   selectedNumberId: string
   /** 캐러셀의 카드 그림 하나하나(contentDesc 에 카드 이름이 있다 — 누르지 않는다, 방향만 본다) */
   cardViewId: string
+  /**
+   * 카드 글자에 id 가 없는 새 화면(로카페이 7.0)에서 캐러셀 바로 아래에 있는 버튼. 이 버튼 위쪽 글자만 카드로 본다
+   */
+  carouselBottomId?: string
   /** 카드사 이름만 적힌 지시("롯데", "롯데카드")는 특정 카드가 아니다 — 기본 카드로 본다 */
   genericHint?: RegExp
   /**
@@ -233,6 +237,7 @@ export const PAY_PROVIDERS: Record<PayProvider, PayProviderSpec> = {
       selectedNameId: 'tv_select_card_name',
       selectedNumberId: 'tv_select_card_number',
       cardViewId: 'c_card_root_view',
+      carouselBottomId: 'tv_number_code_pay',
       genericHint: /^(?:롯데|롯데카드|LOTTE|LOTTECARD)$/i,
       // 키마스터 롯데카드 계정: 결제 수단 '롯데카드' 항목 = LOCA 9417(기본), '기타' 항목 = SKYPASS 5131
       pairs: [
@@ -534,10 +539,53 @@ const VAULT_PROVIDER_LABEL: Partial<Record<PaymentProvider, string>> = {
   other: '기타'
 }
 
+/**
+ * 로카페이 7.0(2026-12-24 앱 업데이트)의 카드 캐러셀 글자들. Compose 로 다시 만들어져 카드 이름·끝 4자리에
+ * resource-id 도 카드 그림 노드도 없다 — [숫자 코드] 버튼 위쪽의 id 없는 글자만 캐러셀로 본다.
+ * 새 화면이 아니면(버튼이 없으면) 빈 목록
+ */
+function composeCarouselTexts(screen: PhoneScreen, swipe: SwipeCardSpec): PhoneScreen['elements'] {
+  if (!swipe.carouselBottomId) return []
+  const bottomId = swipe.carouselBottomId
+  const bottom = screen.elements.find((e) => idIs(e, bottomId))
+  if (!bottom) return []
+  return screen.elements.filter(
+    (e) => !e.resourceId && e.text.trim() !== '' && e.bounds.b <= bottom.bounds.t
+  )
+}
+
+/** 새 캐러셀에서 가운데 카드로 볼 수 있는 가운데 어긋남(화면 폭 비율) */
+const CAROUSEL_CENTER_SLACK = 0.12
+
+/**
+ * 새 캐러셀의 가운데 카드 — 같은 줄의 (이름, 끝 4자리) 한 쌍이 화면 가운데에 놓인 것.
+ * 옆 카드도 이름·번호가 잘려 보이므로(실기 2026-12-27) 가운데가 아니면 버린다.
+ * 마지막 장의 '카드 등록'은 그 글자를 돌려준다(끝에 닿았음을 알아 반대로 쓸 수 있게)
+ */
+function composeSelectedCard(screen: PhoneScreen, swipe: SwipeCardSpec): string | null {
+  const texts = composeCarouselTexts(screen, swipe)
+  const width = screen.width > 0 ? screen.width : 720
+  const centered = (l: number, r: number): boolean =>
+    Math.abs((l + r) / 2 - width / 2) <= width * CAROUSEL_CENTER_SLACK
+  for (const number of texts) {
+    if (!/^\d{4}$/.test(number.text.trim())) continue
+    const name = texts.find(
+      (e) =>
+        !/^\d{4}$/.test(e.text.trim()) &&
+        Math.abs(e.center.y - number.center.y) <= 10 &&
+        e.bounds.r <= number.bounds.l &&
+        centered(e.bounds.l, number.bounds.r)
+    )
+    if (name) return `${name.text.trim()} ${number.text.trim()}`
+  }
+  const last = texts.find((e) => e.text.trim() === '카드 등록' && centered(e.bounds.l, e.bounds.r))
+  return last ? last.text.trim() : null
+}
+
 /** 캐러셀 화면의 선택(가운데) 카드 글자 — 이름 + 끝 4자리. 캐러셀 화면이 아니면 null */
 export function swipeSelectedCard(screen: PhoneScreen, swipe: SwipeCardSpec): string | null {
   const name = screen.elements.find((e) => idIs(e, swipe.selectedNameId))
-  if (!name) return null
+  if (!name) return composeSelectedCard(screen, swipe)
   const number = screen.elements.find((e) => idIs(e, swipe.selectedNumberId))
   return [name.text.trim(), number?.text.trim() ?? ''].filter((t) => t !== '').join(' ')
 }
@@ -581,6 +629,17 @@ export function swipeCardStep(
   const target = normCard(want)
   if (target !== '' && normCard(selected).includes(target)) return { kind: 'ready', card: selected }
   const views = screen.elements.filter((e) => idIs(e, swipe.cardViewId))
+  if (views.length === 0) {
+    // 새 캐러셀(7.0): 옆 카드는 이름 글자만 잘려 보인다 — 그 글자가 가운데보다 왼쪽이면 'prev'
+    const side = composeCarouselTexts(screen, swipe).find((e) => {
+      const name = normCard(e.text)
+      if (name.length < 3 || /^\d+$/.test(name)) return false
+      return name.includes(target) || target.includes(name)
+    })
+    if (!side) return { kind: 'swipe', selected }
+    const mid = (screen.width > 0 ? screen.width : 720) / 2
+    return { kind: 'swipe', dir: side.center.x < mid ? 'prev' : 'next', selected }
+  }
   const center = centerCardView(screen, swipe)
   const match = views.find((e) => normCard(e.contentDesc ?? '').includes(target))
   if (!match || !center) return { kind: 'swipe', selected }
@@ -1199,7 +1258,10 @@ export async function runPayApproval(deps: PayRunDeps, req: PayRequest): Promise
     if (codeScreen && codeTyped) {
       codeScreenPolls += 1
       if (codeScreenPolls > CODE_DONE_AFTER_POLLS && !codeDoneTapped) {
-        const doneKey = screen.elements.find((e) => (e.contentDesc ?? '').trim() === '입력완료')
+        // 로카페이 7.0(2026-12-24)부터 키 이름이 '확인'이다
+        const doneKey = screen.elements.find((e) =>
+          /^(?:입력완료|확인)$/.test((e.contentDesc ?? '').trim())
+        )
         if (doneKey) {
           codeDoneTapped = true
           deps.onStep(tr('phone.payPathTap', { label: '입력완료' }), true)
