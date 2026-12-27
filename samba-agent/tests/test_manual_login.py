@@ -195,3 +195,66 @@ def test_지킴이가_스크립트를_못_돌리면_상태를_바꾸지_않는�
 
     assert w.watch_source(tool, lambda _t: None, default_sources().by_id('LOTTEON')) == 'unknown'
     assert login_state.get('LOTTEON') == {}
+
+
+def test_지킴이_실제_연결_함수로_확인_스크립트를_부른다(monkeypatch):
+    """bridge() 의 진짜 함수로 돈다 — 가짜 도구만 써서 인자 이름 충돌(name)을 놓쳤다(2026-12-27)."""
+    from types import SimpleNamespace
+
+    import httpx
+    from pydantic import SecretStr
+
+    import samba_agent.settings as settings_mod
+    from samba_agent.ops import manual_login_watch as w
+
+    sent: list[tuple[str, dict]] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        sent.append((req.url.path, json.loads(req.content)))
+        return httpx.Response(200, json={'ok': True, 'result': json.dumps({'signed_in': True, 'note': None})})
+
+    real = httpx.Client
+    monkeypatch.setattr(w.httpx, 'Client', lambda **_k: real(transport=httpx.MockTransport(handler)))
+    monkeypatch.setattr(
+        settings_mod, 'Settings', lambda: SimpleNamespace(bridge_token=SecretStr('t'), bridge_url='http://bridge')
+    )
+    ok, _note = w.check_once(w.bridge(), default_sources().by_id('LOTTEON'), 'buy-1')
+    assert ok is True
+    assert sent == [
+        ('/tool/run_script', {'args': {'name': 'lotteon_signed_in', 'args': json.dumps({'profile': 'buy-1'})}})
+    ]
+
+
+def test_지킴이는_운영_설정의_슬랙_주소로_보낸다(tmp_path, monkeypatch):
+    import httpx
+
+    from samba_agent.ops import manual_login_watch as w
+
+    env = tmp_path / 'env.vm'
+    env.write_text('A=1\nSLACK_WEBHOOK_URL=https://hooks.slack.com/x\n', encoding='utf-8')
+    monkeypatch.setenv('LOGIN_WATCH_SLACK_ENV', str(env))
+    hits: list[tuple[str, dict]] = []
+    monkeypatch.setattr(w.httpx, 'post', lambda url, json, timeout: hits.append((url, json)) or httpx.Response(200))
+    assert w.slack_poster()('안녕') is True
+    assert hits == [('https://hooks.slack.com/x', {'text': '안녕'})]
+    monkeypatch.setenv('LOGIN_WATCH_SLACK_ENV', str(tmp_path / 'none'))
+    assert w.slack_poster()('안녕') is False
+
+
+def test_알림을_못_보냈으면_다음_회차에_다시_보낸다():
+    from samba_agent.ops import manual_login_watch as w
+
+    src = default_sources().by_id('LOTTEON')
+
+    def tool(name: str, /, **_a: object) -> dict:
+        return {'ok': True, 'result': json.dumps({'signed_in': False, 'note': 'login page'})}
+
+    posts: list[str] = []
+
+    def post(text: str) -> bool:
+        posts.append(text)
+        return len(posts) > 1  # 첫 번째는 실패
+
+    for _ in range(3):
+        w.watch_source(tool, post, src, sleep=lambda _s: None)
+    assert len(posts) == 2  # 실패 1 + 성공 1, 그 뒤 6시간은 조용

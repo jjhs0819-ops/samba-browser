@@ -14,9 +14,11 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import sys
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -32,7 +34,7 @@ KST = dt.timezone(dt.timedelta(hours=9))
 LOG_FILE = 'manual-login-watch.log'
 
 Tool = Callable[..., dict[str, Any]]
-Post = Callable[[str], None]
+Post = Callable[[str], bool]
 
 
 def log(msg: str) -> None:
@@ -52,7 +54,7 @@ def bridge() -> Tool:
     headers = {'X-Samba-Token': s.bridge_token.get_secret_value(), 'X-Samba-Lane': LANE}
     client = httpx.Client(timeout=100)
 
-    def call(name: str, **args: Any) -> dict[str, Any]:
+    def call(name: str, /, **args: Any) -> dict[str, Any]:
         return call_until_free(
             lambda: client.post(f'{s.bridge_url}/tool/{name}', headers=headers, json={'args': args})
         )
@@ -60,28 +62,39 @@ def bridge() -> Tool:
     return call
 
 
+def _webhook() -> str:
+    """운영 .env.vm 의 슬랙 웹훅 주소 — 삼바 로그인 알림과 같은 채널(값은 출력하지 않는다)."""
+    path = Path(os.environ.get('LOGIN_WATCH_SLACK_ENV', r'C:\samba-local\config\.env.vm'))
+    try:
+        lines = path.read_text(encoding='utf-8-sig').splitlines()
+    except OSError:
+        return ''
+    env: dict[str, str] = {}
+    for ln in lines:
+        if '=' in ln and not ln.lstrip().startswith('#'):
+            k, v = ln.split('=', 1)
+            env[k.strip()] = v.strip().strip('"').strip("'")
+    url = env.get('SLACK_OPS_WEBHOOK') or env.get('SLACK_WEBHOOK_URL') or ''
+    return url if url.startswith('https://hooks.slack.com/') else ''
+
+
 def slack_poster() -> Post:
-    """로봇 슬랙 봇으로 주문 채널(SLACK_CHANNEL)에 올린다. 설정이 없거나 실패해도 멈추지 않는다."""
-    from samba_agent.settings import Settings
+    """운영 슬랙 채널에 올린다. 보냈으면 True. 설정이 없거나 실패해도 멈추지 않는다."""
+    url = _webhook()
 
-    s = Settings()
-    token = s.slack_bot_token.get_secret_value() if s.slack_bot_token else ''
-
-    def post(text: str) -> None:
-        if not token:
+    def post(text: str) -> bool:
+        if not url:
             log('슬랙 설정 없음 — 알림 못 보냄')
-            return
+            return False
         try:
-            r = httpx.post(
-                'https://slack.com/api/chat.postMessage',
-                headers={'Authorization': f'Bearer {token}'},
-                json={'channel': s.slack_channel, 'text': text},
-                timeout=15,
-            )
-            if not r.json().get('ok'):
-                log(f'슬랙 알림 실패: {r.json().get("error")}')
-        except (httpx.HTTPError, ValueError) as e:
+            r = httpx.post(url, json={'text': text}, timeout=15)
+        except httpx.HTTPError as e:
             log(f'슬랙 알림 실패: {type(e).__name__}')
+            return False
+        if r.status_code != 200:
+            log(f'슬랙 알림 실패: {r.status_code}')
+            return False
+        return True
 
     return post
 
@@ -118,7 +131,8 @@ def watch_source(tool: Tool, post: Post, src: Source, sleep: Callable[[float], N
     state = '로그인됨' if ok else f'로그인 풀림({note})'
     log(f'{src.label}({account}) {state}' + (f' → 슬랙 {event}' if event else ''))
     if event == 'down':
-        post(login_state.down_text(src.label, account, login_state.get(src.id).get('since')))
+        if post(login_state.down_text(src.label, account, login_state.get(src.id).get('since'))) is False:
+            login_state.forget_alert(src.id)  # 못 보냈으면 다음 회차에 다시 알린다
     elif event == 'up':
         post(login_state.up_text(src.label, account))
     return 'ok' if ok else 'down'

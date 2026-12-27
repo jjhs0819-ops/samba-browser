@@ -149,6 +149,8 @@ class Intake:
             self._post_new(summary)
         seen = enqueued = skipped_live = unsupported = 0
         handled: set[str] = set()
+        # 로그인됐는지 모르는 소싱처 — 이번 바퀴에 확인용 1건만 접수한다(여러 건이 함께 실패하지 않게)
+        probed: set[str] = set()
         self._last_batch = []
         self._last_batch_label = datetime.now().strftime('%H:%M')
         for wave_order in sorted(orders, key=_paid_key):
@@ -171,9 +173,15 @@ class Intake:
                 # 지킴이가 로그인을 확인하면 다음 바퀴에 접수된다(2026-12-21)
                 skipped_live += 1
                 continue
+            unsure = self._login_unsure(str(order.source or ''))
+            if unsure and unsure in probed:
+                skipped_live += 1
+                continue
             if self._max_new and enqueued + unsupported >= self._max_new:
                 break
             handled.add(order.wave_key)
+            if unsure:
+                probed.add(unsure)
             ts = self._post_new(intake_line(order))
             job, _created = self._queue.enqueue(
                 order.order_no,
@@ -208,6 +216,19 @@ class Intake:
             return login_state.blocked(default_sources().normalize(source) or source)
         except (OSError, ValueError):
             return False
+
+    @staticmethod
+    def _login_unsure(source: str) -> str | None:
+        """마지막 기록이 '로그인 풀림'인데 오래돼 지금은 모르는 소싱처면 그 id. 아니면 None."""
+        if not source:
+            return None
+        try:
+            from samba_agent.sources import default_sources
+
+            sid = default_sources().normalize(source) or source
+            return sid if login_state.get(sid).get('signed_in') is False else None
+        except (OSError, ValueError):
+            return None
 
     def _ask_lookup(self, wave_order: WaveOrder) -> None:
         """소싱처가 없고 상품명으로 추정도 못 한 주문 — 판매자상품코드 읽기를 한 번 요청한다."""
@@ -320,8 +341,14 @@ class Intake:
         여전히 미이행이라 매 주기 되살아나 사람이 정리하기 전까지 무한 반복된다. 다시 돌리는 건
         슬랙 `이어서`(retry) 나 사람의 결정이다. 행 id 로 찾고, 행 id 가 없는 옛 행은 같은 상품주문번호면
         막되 done 이면 막지 않는다(이미 기입한 다른 행 — 실기 20261005DFA7D9 230 done 뒤 210 이 안 들어갔다).
+
+        예외는 하나 — 결제 전 '로그인 필요'로 멈춘 건(failed + login_required). 사람이 로그인하면 다시 사야 한다.
+        이 예외가 없어 롯데온 10건이 한 번만 시도되고 멈췄다(2026-12-27). 풀린 동안은 _login_blocked 가 막는다.
         """
-        return self._queue.find(order.order_no, order.wave_id) is not None
+        job = self._queue.find(order.order_no, order.wave_id)
+        if job is None:
+            return False
+        return not (job.state == 'failed' and job.error == str(FailReason.LOGIN_REQUIRED))
 
     def _supported(self, order: OrderRef) -> bool:
         """이 소싱처를 맡을 구매 에이전트가 있는가.

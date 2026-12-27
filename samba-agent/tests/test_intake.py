@@ -461,3 +461,51 @@ def test_상한_0은_무제한이다(setup):
     wave = _FakeWave([wave_order(f'B{i}') for i in range(8)])
     intake = Intake(wave, q, Registry.load(DEFAULT_ROOT), slack.post_new, slack.post_line, days=7, max_new=0)
     assert intake.run_once().enqueued == 8
+
+
+def _login_failed(q, *order_nos):
+    for no in order_nos:
+        job, _ = q.enqueue(no, 'intake', {'source': 'LOTTEON'}, 'ts0')
+        q.finish(job.id, 'failed', error=str(FailReason.LOGIN_REQUIRED))
+
+
+@pytest.fixture()
+def login(tmp_path, monkeypatch):
+    from samba_agent.ops import login_state
+
+    monkeypatch.setenv('LOGIN_STATE_DIR', str(tmp_path / 'state'))
+    return login_state
+
+
+def test_로그인_필요로_멈춘_주문은_로그인되면_다시_접수한다(setup, login):
+    q, _slack, make = setup
+    _login_failed(q, 'L1', 'L2')
+    intake, _w = make([wave_order('L1', source='LOTTEON'), wave_order('L2', source='LOTTEON')])
+    login.mark('LOTTEON', False)
+    assert intake.run_once().enqueued == 0  # 풀린 동안은 기다린다
+    login.mark('LOTTEON', True)
+    assert intake.run_once().enqueued == 2
+    assert q.get('L1').state == q.get('L2').state == 'queued'
+
+
+@pytest.mark.parametrize('error', ['unknown', 'verify_mismatch', 'pay_interrupted', None])
+def test_다른_사유로_실패한_주문은_다시_접수하지_않는다(setup, login, error):
+    q, _slack, make = setup
+    job, _ = q.enqueue('L1', 'intake', {'source': 'LOTTEON'}, 'ts0')
+    q.finish(job.id, 'failed', error=error)
+    login.mark('LOTTEON', True)
+    intake, _w = make([wave_order('L1', source='LOTTEON')])
+    assert intake.run_once().enqueued == 0
+
+
+def test_로그인_상태가_낡았으면_확인용_한_건만_접수한다(setup, login):
+    import time
+
+    q, _slack, make = setup
+    _login_failed(q, 'L1', 'L2')
+    login.mark('LOTTEON', False, now=time.time() - login.STALE_S - 60)
+    intake, _w = make(
+        [wave_order('L1', source='LOTTEON', minutes=9), wave_order('L2', source='LOTTEON'), wave_order('M1')]
+    )
+    assert intake.run_once().enqueued == 2  # 롯데온 1건 + 무신사 1건
+    assert (q.get('L1').state, q.get('L2').state, q.get('M1').state) == ('queued', 'failed', 'queued')

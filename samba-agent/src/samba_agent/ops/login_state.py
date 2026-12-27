@@ -80,6 +80,15 @@ def mark(source_id: str, signed_in: bool, *, account: str = '', note: str = '', 
     return event
 
 
+def forget_alert(source_id: str) -> None:
+    """알림을 못 보냈다 — 알린 시각을 지워 다음 확인 때 다시 알리게 한다."""
+    data = _load()
+    row = data.get(source_id.upper())
+    if isinstance(row, dict):
+        row['alerted_at'] = None
+        _save(data)
+
+
 def blocked(source_id: str, now: float | None = None) -> bool:
     """수집을 멈춰 둘까 — 최근(STALE_S 안)에 '로그인 풀림'으로 확인된 소싱처만 True."""
     now = time.time() if now is None else now
