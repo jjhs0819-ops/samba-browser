@@ -125,6 +125,12 @@ class Source(BaseModel):
     # 'card'(DIRECT_CARD_PROVIDER)로 본다 — 키마스터 결제 비밀번호가 아니라 카드사 결제창(앱카드 등)에서 사람이 승인한다.
     # 이 소싱처의 pay_provider 도 'card' 로 둔다
     direct_card: str | None = None
+    # 폰 카드앱에서 고를 카드 이름(렉스몬드 = 제휴카드 '렉스몬드', 2026-12-27). 비우면 앱에 떠 있는 카드 그대로
+    phone_card: str | None = None
+    # True 면 받는 곳이 무조건 사무실이다(렉스몬드, 사용자 2026-12-27: 사무실로 받아 직접 출고한다). 주소는 새로 넣지 않고
+    # `<key>_office_check` 로 주문서의 받는 곳이 office-shipping.json 과 같은지만 본다 — 다르면 결제하지 않는다.
+    # 결제 진입 스크립트도 결제하기 직전에 같은 대조를 한 번 더 한다(args.office)
+    office_receive: bool = False
     # 결제 비밀번호 칸이 '비밀번호' 글자로 안 잡히는 결제창의 검색어(더현대 hdpay 간편 결제 = 'cardNo0', 2026-10-28)
     keypad_query: str | None = None
     # 비밀번호를 넣은 뒤 눌러야 결제되는 결제창 버튼 글자(더현대 hdpay = '결제 하기'). 비우면 누르지 않는다(앱이 자동 제출)

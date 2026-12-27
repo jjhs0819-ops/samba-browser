@@ -33,6 +33,7 @@ from samba_agent.agents.cross import (
 )
 from samba_agent.agents.registry import AgentSpec
 from samba_agent.failures import FailReason
+from samba_agent.office_shipping import load_office
 from samba_agent.ops.masking import mask_text
 from samba_agent.sources import Source, default_sources
 from samba_agent.supervisor.policy import is_poison_seller, margin_ok
@@ -1566,7 +1567,7 @@ def pay_card_quote_problem(out: dict[str, object]) -> str | None:
 # 주문서·결제 탭(과 그 팝업)만 닫는다. 다른 레인 탭(lane 표시)은 건드리지 않는다. SSG 주문서는 pay.ssg.com/order/ordPage.ssg, 패션플러스는 /order/<번호>,
 # H몰은 hmall.com/mo/oda/order, GS샵은 2026-11-26 개편 뒤 /mobile/ordsht/(옛 /ord/ordsht/ 도)
 _CLOSE_ORDER_TABS_JS = (
-    "for (const t of await tabs.list()) { if (!t.lane && /order\\/order-form|order\\/checkout|order\\/orderform|pay\\.ssg\\.com\\/order|fashionplus\\.co\\.kr\\/order\\/\\d+|hmall\\.com\\/mo\\/oda\\/order|gsshop\\.com\\/(?:ord|mobile)\\/ordsht\\//.test(t.url || '')) "
+    "for (const t of await tabs.list()) { if (!t.lane && /order\\/order-form|order\\/checkout|order\\/orderform|pay\\.ssg\\.com\\/order|rexmonde\\.com\\/baskets\\/order_view|fashionplus\\.co\\.kr\\/order\\/\\d+|hmall\\.com\\/mo\\/oda\\/order|gsshop\\.com\\/(?:ord|mobile)\\/ordsht\\//.test(t.url || '')) "
     '{ try { await tabs.close(t.id) } catch (e) {} } } return "ok"'
 )
 # 레인 보기에서는 제 레인이 연 탭만 보인다 — 전부 닫으면 그 레인 탭만 닫힌다
@@ -5282,6 +5283,9 @@ class BuyerAgent(AgentBase):
         # 주문서 탭이 여럿이면 배송지 스크립트가 어느 탭인지 몰라 멈춘다('order forms 2 open — pass args.tab',
         # 실기 2026-09-30 무신사) — 스냅샷이 만든 주문서 탭을 배송지 스크립트에 넘긴다
         self._ship_tab = str(snap.get('order_tab') or '')
+        if source_of(self.spec.name).office_receive:
+            self._check_office_receive(account)
+            return
         if self.order_type_of(a.order, snap) == 'kkadaegi':
             if self._keep_default_shipping(snap):
                 return
@@ -5309,6 +5313,34 @@ class BuyerAgent(AgentBase):
         ):
             self._apply_shipping(a, shipping, account)
         self._set_delivery_memo(shipping)
+
+    def _check_office_receive(self, account: str) -> None:
+        """무조건 사무실로 받는 소싱처(렉스몬드) — 주문서의 받는 곳이 사무실인지만 본다. 아니면 사지 않는다.
+
+        고객 배송지는 읽지도 넣지도 않는다. 주문서는 계정의 최근 배송지(사무실)로 채워져 있다(실기 2026-12-27).
+        """
+        source = source_of(self.spec.name)
+        office = load_office()
+        if office is None:
+            raise AgentFailure(
+                'needs_human',
+                '사무실 받는 곳 설정(office-shipping.json)이 없다 — 결제하지 않음',
+                FailReason.UNKNOWN,
+            )
+        args: dict[str, object] = {'office': office, 'tab': self._ship_tab}
+        if account:
+            args['profile'] = account
+        out = self.json_tool(
+            'run_script', name=f'{source.key}_office_check', args=json.dumps(args, ensure_ascii=False)
+        )
+        if out.get('ok') is not True:
+            raise AgentFailure(
+                'needs_human',
+                f'주문서의 받는 곳이 사무실이 아니다 — 결제하지 않음({mask_text(str(out.get("note") or "")[:80])})',
+                FailReason.UNKNOWN,
+            )
+        self._ship_key = shipping_road_key({'address': office['road']})
+        self.note('배송지', '사무실 수령 — 이름·주소·호수·우편번호·전화 일치')
 
     def _set_delivery_memo(self, shipping: dict[str, object]) -> None:
         """고객 메모(Lazada 배대지 '[해외묶음번호-…]')를 주문서 배송메모에 그대로 넣고 되읽는다(`<key>_set_memo`).

@@ -285,8 +285,24 @@ sources:
     status: active
   - id: REXMONDE
     key: rexmonde
-    label: 렉스몽드
-    status: scripts_pending
+    label: 렉스몬드
+    home: https://www.rexmonde.com/
+    login_host: rexmonde.com
+    product_id: '[?&]no=(\d+)'
+    payment_quotes: true   # rexmonde_payment_quotes — 제휴카드(롯데카드) 일시불 한 줄
+    compare_accounts: false
+    buy_accounts: [buy-1]
+    # 2026-12-27 사용자: 무조건 사무실로 받아 직접 출고한다. 고객 이름·주소·전화는 넣지 않는다
+    order_type: kkadaegi
+    office_receive: true
+    pay_provider: card
+    direct_card: 롯데카드
+    # 주문번호가 든 상세 주소가 없어 주문내역 주소를 남긴다 — 삼바가 이 링크로도 '사무실 수령'을 알아보고 송장을 막는다
+    order_detail_url: 'https://www.rexmonde.com/mypage/order_list'
+    phone_card: 렉스몬드   # 폰 디지로카 앱에서 고를 제휴카드
+    paid_is_cost: true   # 원가 = 실제 결제 금액(제휴카드 1% 할인·배송비 반영)
+    strict_option: true   # 옵션 글자가 정확히 같을 때만
+    status: active
   - id: SMARKET
     key: smarket
     payment_quotes: true  # 2026-09-23 smarket_payment_quotes

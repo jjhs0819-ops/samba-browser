@@ -103,11 +103,11 @@ def test_에이전트_이름으로_소싱처를_찾는다():
 
 
 def test_스크립트_미작성_소싱처는_만들어두되_사람에게_넘긴다(reg):
-    bridge = BridgeClient(URL, 'a' * 64, allowed=reg['buyer.rexmonde'].tools, busy_wait_s=0.0)
+    bridge = BridgeClient(URL, 'a' * 64, allowed=reg['buyer.shihuo'].tools, busy_wait_s=0.0)
     agents = build_agents(reg, bridge, lambda prompt, model: model(choice='x', reason='r'))
-    agent = agents['buyer.rexmonde']
+    agent = agents['buyer.shihuo']
     assert isinstance(agent, ScriptsPendingBuyer)
-    spec = reg['buyer.rexmonde']
+    spec = reg['buyer.shihuo']
     result = agent(
         Assignment(
             order=_order('GSShop'),
@@ -117,7 +117,7 @@ def test_스크립트_미작성_소싱처는_만들어두되_사람에게_넘긴
         )
     )
     assert result.status == 'needs_human'
-    assert result.reason == '스크립트 미작성: REXMONDE'
+    assert result.reason == '스크립트 미작성: SHIHUO'
     # 스크립트가 다 있는 소싱처는 진짜 구매 에이전트다
     assert not isinstance(agents['buyer.musinsa'], ScriptsPendingBuyer)
 
