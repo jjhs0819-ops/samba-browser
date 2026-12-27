@@ -18,3 +18,5 @@ script-history/
 PAUSE
 PAUSE_APP
 local-aliases.json
+# 사무실 받는 곳(실제 이름·주소·전화) — 기기 로컬
+office-shipping.json

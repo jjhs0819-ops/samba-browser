@@ -197,9 +197,16 @@
   },
   {
     "name": "checkout_enter_rexmonde",
-    "host": "",
-    "description": "렉스몬드 주문서(baskets/order_view)에서 최종 결제금액, 결제수단 선택지, 동의 체크박스, 결제하기 버튼의 id를 읽어 저장만 한다(클릭·결제 없음).",
-    "params": []
+    "host": "www.rexmonde.com",
+    "description": "렉스몬드 주문서를 새로 열어 상품·옵션·금액·롯데카드·받는 곳(사무실)을 대조한 뒤 결제하기로 롯데카드 결제창을 연다. 실결제 진입이므로 신중히 호출할 것. {ok,popup_url,pay_window,order_tab,note} 반환.",
+    "params": [
+      "tab — 주문서 탭",
+      "expect — {name,selected,option}",
+      "amount — 결제 금액(정확히 같아야 함)",
+      "office — {name,road,detail,zip,phone}",
+      "profile — 로그인 프로필",
+      "dryRun — true 면 결제하기 직전에 멈춤"
+    ]
   },
   {
     "name": "checkout_enter_shoemaker",
@@ -1072,26 +1079,31 @@
     ]
   },
   {
-    "name": "rexmonde_product_snapshot",
-    "host": "",
-    "description": "렉스몬드 상품(URL 또는 검색어)을 열어 색상/사이즈 옵션(테이블 행 클릭 방식, 클릭 후 옵션표가 AJAX로 1.5초쯤 뒤에 채워짐)을 고른 뒤 즉시구매로 주문서까지 읽어 옵션/쿠폰/결제수단/결제금액을 스냅샷한다(주문·결제 없음).",
+    "name": "rexmonde_office_check",
+    "host": "www.rexmonde.com",
+    "description": "렉스몬드 주문서의 받는 곳(이름·주소·호수·우편번호·전화)이 사무실과 같은지 본다(입력·클릭 없음).",
     "params": [
-      "sku — 상품 URL(http로 시작) 또는 검색어",
-      "size — 선택, 옵션 행 매칭 문자열(예: Black-7 또는 7 또는 270)",
-      "qty — 선택, 미사용",
-      "account — 선택, 표시용 계정 이름",
-      "profile — 선택, 탭 프로필(지정 시 그 계정으로 로그인된 탭 사용)"
+      "office — {name,road,detail,zip,phone}",
+      "tab — 선택, 주문서 탭"
     ]
   },
   {
-    "name": "rexmonde_set_shipping",
-    "host": "",
-    "description": "렉스몬드 주문서(baskets/order_view) 탭에서 배송지 이름/주소/택배메모를 입력한다. 전화번호는 절대 건드리지 않고 필드 id만 반환한다. 저장(제출)하지 않음.",
+    "name": "rexmonde_payment_quotes",
+    "host": "www.rexmonde.com",
+    "description": "렉스몬드 주문서의 최종 결제금액을 롯데카드(제휴) 일시불 견적 한 줄로 읽는다(클릭 없음).",
     "params": [
-      "name — 받는분 이름",
-      "address — 배송지 주소",
-      "memo — 택배사 요청 메모",
-      "phone — 선택, 사용하지 않음(호환용)"
+      "tab — 선택, 주문서 탭"
+    ]
+  },
+  {
+    "name": "rexmonde_product_snapshot",
+    "host": "www.rexmonde.com",
+    "description": "렉스몬드 상품을 열어 사이즈를 고르고 즉시구매로 주문서까지 가서 옵션·금액·중복 주문 여부를 읽는다(결제 없음).",
+    "params": [
+      "sku — 상품번호 또는 상품 URL",
+      "size — 주문 옵션(사이즈)",
+      "qty — 선택, 1개만",
+      "profile — 로그인 프로필"
     ]
   },
   {

@@ -28,6 +28,7 @@ from samba_agent.agents.buyer import (
 from samba_agent.agents.contracts import AgentResult, Assignment
 from samba_agent.export.desktop import toast
 from samba_agent.failures import FailReason
+from samba_agent.office_shipping import load_office
 from samba_agent.ops.masking import mask_text
 from samba_agent.sources import Source, default_sources
 from samba_agent.wave.client import WaveClient, WaveError
@@ -62,9 +63,9 @@ _LOTTECARD_CODE_JS = (
     "  for (let i = 0; i < 10 && !/숫자코드/.test(T); i++) { await sleep(1500); T = String((await page.get({})).tree || '') }\n"
     "}\n"
     "const txt = (T.split('PAGE TEXT')[1] || T).replace(/\\s+/g, ' ')\n"
-    "const m = txt.match(/숫자코드 ?입력 ?(\\d{4,12})/)\n"
+    "const m = txt.match(/숫자코드 ?입력 ?(\\d{3} \\d{4}(?!\\d)|\\d{4,12})/)\n"
     "const left = (txt.match(/잔여시간 ?(\\d{1,2}:\\d{2})/) || [])[1] || null\n"
-    "return JSON.stringify({ code: m ? m[1] : null, left, note: m ? null : txt.slice(0, 200) })"
+    "return JSON.stringify({ code: m ? m[1].replace(/ /g, '') : null, left, note: m ? null : txt.slice(0, 200) })"
 )
 # 폰 승인 뒤 롯데카드 결제창의 [결제 완료](payCheck)를 누르는 run_js 본문 — 눌러야 주문서가 주문 완료로 넘어간다
 _LOTTECARD_DONE_JS = (
@@ -133,14 +134,14 @@ def payco_card_names(card: str) -> tuple[str, ...]:
 PAY_SUCCESS_MARKERS = ('결제 완료', '결제완료', '주문완료', '주문 완료', '주문이 완료', '결제가 정상적으로 완료', 'approved')
 # 주문 완료 페이지 주소(무신사 /order/result/…, 롯데온 /order/complete/…, GS샵 /ord/ordsht/ordFsh.gs?ordNo= 등) — 키패드 없이 끝난 결제를 알아보는 데 쓴다
 ORDER_DONE_URL_RE = re.compile(
-    r'/order/(?:result|complete)/\d|orderComplete|order_complete|/order/done|/(?:ord|mobile)/ordsht/ordFsh\.gs', re.IGNORECASE
+    r'/order/(?:result|complete)/\d|/baskets/order_result/\d|orderComplete|order_complete|/order/done|/(?:ord|mobile)/ordsht/ordFsh\.gs', re.IGNORECASE
 )
 # 결제 실패 확정 화면(GS샵 /ord/ordsht/ordCfmError.gs — '주문/결제가 실패하였습니다.' 사유: 즉시할인 시간 종료 등, 2026-11-16 실측).
 # 돈은 나가지 않았다 — 사유를 남기고 사람에게(재시도는 주문서를 새로 열어야 한다)
 PAY_FAILED_URL_RE = re.compile(r'/(?:ord|mobile)/ordsht/ordCfmError\.gs', re.IGNORECASE)
 PAY_FAILED_MARKERS = ('주문/결제가 실패하였습니다',)
 # 주문 완료 화면 탭 주소(성공 화면 읽기·결제 전부터 떠 있던 완료 화면 거르기)
-DONE_TAB_URL_RE = re.compile(r'order/(?:result|confirmed)|(?:ord|mobile)/ordsht/ordFsh\.gs')
+DONE_TAB_URL_RE = re.compile(r'order/(?:result|confirmed)|/baskets/order_result/|(?:ord|mobile)/ordsht/ordFsh\.gs')
 # _press_keypad 가 키패드 없이 결제 완료 화면을 본 경우 돌려주는 값(앱 응답처럼 'ok' 로 시작한다)
 NO_KEYPAD_PAID = 'ok: paid without keypad (order complete page)'
 # 키패드가 없을 때 주문 완료 화면을 몇 번, 얼마 간격으로 더 볼지
@@ -896,6 +897,8 @@ def _amount_krw(value: object) -> int | None:
 # 번호를 못 읽어 '삼바 기입 안 됨'으로 멈췄고 사람이 같은 상품을 한 번 더 결제했다)
 RESULT_URL_ORDER_NO_RE = re.compile(
     r'order/(?:result|complete)/([A-Za-z0-9-]{6,32})'
+    # 렉스몬드 /baskets/order_result/<주문번호>(실기 2026-12-27)
+    r'|baskets/order_result/(\d{6,32})'
     r'|order/confirmed/[^\s"]*?[?&]order_serial=([A-Za-z0-9-]{6,32})'
     r'|order/complete\?[^\s"]*?\borderNo=([A-Za-z0-9-]{6,32})'
     # GS샵 완료 주소 /ord/ordsht/ordFsh.gs?ordNo=<10자리>&accmExpctAmt=… (2026-11-16 실측)
@@ -2063,18 +2066,32 @@ class PayerAgent(AgentBase):
         amount = _amount_krw(a.handoff.get('cost'))
         if amount is None:
             raise AgentFailure('needs_human', '결제 금액을 모른다 — 폰 승인을 부르지 않는다', FailReason.UNKNOWN)
+        src = default_sources().by_id(str(a.handoff.get('buy_source') or a.order.source or ''))
+        phone_card = src.phone_card if src is not None else None
         self.step('payer: 폰 승인(롯데카드 앱카드)')
-        approved = self.tool(
-            'phone_approve_payment',
-            provider='lottecard',
-            amountKrw=amount,
-            merchant=a.order.source,
-            methodLabel=f'{card}/{issuer}',
-            code=m.group(1),
-        )
+        try:
+            approved = self.tool(
+                'phone_approve_payment',
+                provider='lottecard',
+                amountKrw=amount,
+                merchant=src.label if src is not None and phone_card else a.order.source,
+                methodLabel=f'{card}/{issuer}',
+                code=m.group(1),
+                **({'card': phone_card} if phone_card else {}),
+            )
+        except AgentFailure as e:
+            # 다리는 거절(refused)을 예외로 올린다 — '비밀번호 뒤 결과 못 읽음'만 아래에서 완료 화면으로 확인한다
+            if 'verify-failed' not in e.reason:
+                raise
+            approved = 'refused: verify-failed'
         self.note('폰 승인', mask_text(approved[:200]))
         low = approved.lower()
-        if low.startswith(('refused', 'error')) or any(k in approved for k in DECLINED_MARKERS):
+        # 비밀번호까지 넣은 뒤 앱이 결과 화면을 못 알아본 것(verify-failed) — 실제로는 승인됐을 수 있다(실기 2026-12-27
+        # 렉스몬드: 승인됐는데 카드 홈으로 돌아가 거절로 보였다). 다시 승인하지 않고 [결제 완료]를 눌러 주문 완료 화면으로만 판단한다
+        unsure = low.startswith('refused') and 'verify-failed' in low
+        if unsure:
+            self.note('폰 승인', '비밀번호 입력 뒤 결과를 못 읽음 — 재승인 없이 주문 완료 화면으로 확인')
+        elif low.startswith(('refused', 'error')) or any(k in approved for k in DECLINED_MARKERS):
             raise AgentFailure(
                 'needs_human',
                 mask_text(f'롯데카드 앱카드 폰 승인 실패: {approved[:120]} — 결제창은 열어 둔다(재결제 금지)'),
@@ -2281,6 +2298,16 @@ class PayerAgent(AgentBase):
         bought = default_sources().by_id(str(a.handoff.get('buy_source') or a.order.source or ''))
         if bought is not None and bought.allow_department:
             payload['allow_department'] = True  # SSG: 신세계백화점(6009) 상품도 결제한다(사용자 2026-09-27)
+        if bought is not None and bought.office_receive:
+            # 렉스몬드: 받는 곳이 사무실일 때만 결제한다(사용자 2026-12-27) — 진입 스크립트가 결제하기 직전에 다시 대조한다
+            office = load_office()
+            if office is None:
+                raise AgentFailure(
+                    'needs_human',
+                    '사무실 받는 곳 설정(office-shipping.json)이 없다 — 결제하지 않음',
+                    FailReason.UNKNOWN,
+                )
+            payload['office'] = office
         amount = a.handoff.get('paid')
         if isinstance(amount, int | float) and not isinstance(amount, bool) and amount > 0:
             payload['amount'] = amount
