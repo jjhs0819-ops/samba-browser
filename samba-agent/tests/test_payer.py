@@ -2144,3 +2144,16 @@ def test_넥슨_카드를_못_옮기면_결제하지_않는다(reg, monkeypatch)
     with pytest.raises(AgentFailure) as e:
         agent._select_pay_card(nexon)
     assert e.value.fail_reason is FailReason.CARD_MISSING
+
+
+def test_선택지_끝_남은수량은_사이즈가_아니다():
+    """실기 2026-12-27 더현대 양말: '블랙(FREE) [남은수량 : 41]' 의 41 을 사이즈로 보고 주문서에 없다며 멈췄다."""
+    from samba_agent.agents.payer import order_form_mismatch
+
+    form = '주문상품 라코스테 남성 26FW 울 3P 번들 양말 블랙(FREE) 37,800원 1개'
+    sku = '남성 26FW 울 3P 번들 양말 RA136B 56N'
+    assert order_form_mismatch(form, sku, '블랙(FREE)', '블랙(FREE) [남은수량 : 41]') is None
+    # 남은수량 숫자가 주문서에 우연히 있어도 진짜 사이즈가 다르면 막는다
+    shoe = '주문상품 라코스테 남성 번들 운동화 260 41,000원 1개 적립 41'
+    assert '옵션' in (order_form_mismatch(shoe, '남성 번들 운동화', '250', '250 [남은수량 : 41]') or '')
+    assert order_form_mismatch(shoe, '남성 번들 운동화', '260', '260 [남은수량 : 41]') is None

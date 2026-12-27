@@ -288,6 +288,29 @@ def test_배송지를_못_받으면_사람에게_넘긴다(reg):
 
 
 @respx.mock
+@pytest.mark.parametrize('second_ok', [True, False])
+def test_무신사_주소_검색_실패는_한_번만_다시_넣는다(reg, second_ok):
+    failed = {'name': None, 'address': None, 'ok': False, 'note': '작업용 배송지 수정: 주소 검색 실패(q0:점수3)'}
+    calls = []
+
+    def route(request):
+        body = json.loads(request.content)
+        if body.get('args', {}).get('name') == 'musinsa_set_shipping':
+            calls.append(1)
+            return page(json.dumps(SHIPPING_ECHO if second_ok and len(calls) > 1 else failed, ensure_ascii=False))
+        return route_run_script({'musinsa_product_snapshot': SNAPSHOT_OK})(request)
+
+    respx.post(f'{URL}/tool/run_script').mock(side_effect=route)
+    respx.post(f'{URL}/tool/progress').mock(return_value=page('ok'))
+    respx.post(f'{URL}/tool/list_tabs').mock(return_value=page('[]'))
+    mock_fill_secret()
+    mock_accounts()
+    out = agent(reg, lambda p, m: m(choice='260', reason='x'))(assignment(reg))
+    assert len(calls) == 2
+    assert ('주소 검색 실패' in (out.reason or '')) is (not second_ok)
+
+
+@respx.mock
 def test_배송지_입력_검증이_어긋나면_사람에게_넘긴다(reg):
     # 반영 확인 응답이 요청과 다르다(주소가 빠졌다) — 마스킹 비교에서 어긋난다
     bad_echo = {**SHIPPING_ECHO, 'address': ''}

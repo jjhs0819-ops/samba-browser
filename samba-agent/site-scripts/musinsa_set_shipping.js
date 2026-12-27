@@ -54,7 +54,13 @@ const bad=/(취소|검색|영문보기|더보기|지도|확인|안내)/;
 // 단계별 결과(주소 원문 없이 숫자만)를 note 에 남긴다
 const dbg=[];
 // 수정 폼은 앞 주문 주소가 들어 있다 — 검색으로 주소칸이 바뀌어야 채운 것이다
-const A1=t=>(t.match(/name=address1 value="([^"]*)"/)||[])[1]||'';const old0=edit?A1(g.tree):'';const done=t=>!!A1(t)&&A1(t)!==old0;
+const A1=t=>(t.match(/name=address1 value="([^"]*)"/)||[])[1]||'';const old0=edit?A1(g.tree):'';
+// 앞 주문과 같은 주소면 골라도 칸이 그대로다(12-27) — 결과를 누른 뒤 검색창이 닫혔고 시군구·도로명·번호가 같으면 채운 것
+const rk=s=>{const m=nrm(s).replace(/로 (?=\d+번?길)/g,'로').match(/([가-힣\d.]+(?:로|길)) ?(\d+(?:-\d+)?)(?![\d-]|번?길)/);return m?m[1]+' '+m[2]:'';};
+const gu=nrm(args.address).split(' ').slice(0,3).filter(t=>/[시군구]$/.test(t)&&!/(특별|광역|자치)시$/.test(t));
+const same=a=>!!rk(a)&&rk(a)===rk(args.address)&&gu.length>0&&gu.every(x=>nrm(a).split(' ').includes(x));
+let clicked=false;
+const done=t=>!!A1(t)&&(A1(t)!==old0||(clicked&&same(A1(t))&&!/name=region_name/.test(t)));
 for(const q of [...qs,...qs]){
   g=await G();
   if(done(g.tree))break;
@@ -77,14 +83,14 @@ for(const q of [...qs,...qs]){
     const sc=lt.filter(t=>at.indexOf(t)>=0).length+(/(로|길)\s?\d/.test(nrm(lb))?1:0);
     if(sc>=2&&(!best||sc>best.sc))best={id,sc};
   }
-  if(best){await C(best.id);for(let w=0;w<20&&!done((await G()).tree);w++)await sleep(400);}
+  if(best){await C(best.id);clicked=true;for(let w=0;w<20&&!done((await G()).tree);w++)await sleep(400);}
   g=await G();
   const hit=done(g.tree);
   dbg.push('q'+dbg.length+(best?':점수'+best.sc:/결과가 없/.test(g.tree)?':결과없음':':후보없음')+(hit?':OK':''));
   if(hit)break;
 }
 g=await G();
-if(edit&&!done(g.tree)){out.note='작업용 배송지 수정: 주소 검색 실패('+dbg.join(',')+')';return out;}
+if(edit&&!done(g.tree)){out.note='작업용 배송지 수정: 주소 검색 실패('+dbg.join(',')+',전과같은주소'+(same(old0)?'Y':'N')+',검색창'+(/name=region_name/.test(g.tree)?'남음':'닫힘')+')';return out;}
 // 우편번호 칸이 비어 있으면 args 값으로 채움
 const zM=g.tree.match(/\[(\d+)\] textbox name=(?:zipcode1|zipcode|postcode)[^\n]*value="([^"]*)"/);
 if(zM&&!zM[2]&&args.postal_code){await page.type(parseInt(zM[1]),''+args.postal_code,false);g=await G();}

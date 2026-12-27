@@ -8,13 +8,14 @@
 import json
 import os
 import re
-from pathlib import Path
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 from urllib.parse import urlparse, urlsplit
 
 from samba_agent import local_aliases
 from samba_agent.agents.base import AgentBase, AgentFailure, run_agent, split_page_dialogs
 from samba_agent.agents.buyer import (
+    _OPTION_PRICE_TAIL_RE,
     CARD_SWIPE_SCRIPT,
     DIRECT_CARD_METHODS,
     POINTS_ONLY_METHOD,
@@ -408,6 +409,8 @@ def _name_words(product_name: str) -> list[str]:
 
 
 def _sizes(option: str | None, selected: str) -> list[str]:
+    # 선택지 끝의 남은수량·가격은 사이즈가 아니다(실기 2026-12-27 더현대: '블랙(FREE) [남은수량 : 41]' 의 41 을 주문서에서 찾다 멈춤)
+    selected = _OPTION_PRICE_TAIL_RE.sub('', selected or '')
     return re.findall(r'(?<![\d.])(\d{2,3}(?:\.5)?)(?![\d.])', f'{option or ""} {selected}')
 
 

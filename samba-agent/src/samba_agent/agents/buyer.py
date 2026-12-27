@@ -2017,6 +2017,8 @@ SHIPPING_ARG_FIELDS = ('name', 'address', 'address_detail', 'postal_code')
 
 # 배송 연락처 — 앱 fill_secret 이 키마스터 신원정보의 이 필드로 전화 칸을 채운다
 PHONE_SECRET_ITEM = 'identity'
+# 주소 검색 실패 뒤 창을 닫고 다시 넣기 전 기다리는 시간(ms)
+ADDRESS_RETRY_WAIT_MS = 5000
 # 기존 배송지 선택이 프레임 시간 초과로 실패했을 때 다시 고르기 전 기다리는 시간(ms)
 SELECT_SHIPPING_RETRY_MS = 3000
 # 새 배송지 등록 전에 주소록을 비우는 소싱처(`<key>_address_prune` 스크립트) — 주소록이 늘지 않게(사용자 2026-10-26)
@@ -5611,6 +5613,14 @@ class BuyerAgent(AgentBase):
                 break
             self.note('배송지', f'주소 검색 팝업이 안 떠 다시 시도({_retry}/2)')
             self._close_popups()
+            applied = self._run_set_shipping(shipping, args)
+        # 무신사 작업용 배송지: 주소 검색 결과를 눌러도 주소칸이 안 채워진 채 끝난 경우(실기 2026-12-08·12-27)
+        # — 결제 전 단계라 창을 닫고 한 번만 다시 넣는다
+        if not shipping_matches(shipping, applied) and '주소 검색 실패' in str(applied.get('note') or ''):
+            self.note('배송지', mask_text(f'{str(applied.get("note"))[:100]} — 창을 닫고 한 번 더'))
+            self._close_popups()
+            # 닫은 창이 목록에서 사라지기까지 3초쯤 걸린다(실측 2026-12-27) — 바로 다시 하면 닫히는 창을 잡고 실패한다
+            self.tool('wait', ms=ADDRESS_RETRY_WAIT_MS)
             applied = self._run_set_shipping(shipping, args)
         # 원문끼리 비교하지 않는다 — 마스킹한 값끼리만 비교해서 판단에도 개인정보를 안 남긴다
         if not shipping_matches(shipping, applied):
