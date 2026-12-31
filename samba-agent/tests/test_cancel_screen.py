@@ -252,3 +252,11 @@ def test_공제_글자는_클릭_전보다_늘었을_때만_잡는다() -> None:
     # 글자가 줄어드는 건 공제가 아니다
     assert deduction_increased(before, '주문 상세') is False
     assert deduction_increased('', '') is False
+
+
+def test_무신사_취소_처리_중은_접수로_기다린다() -> None:
+    """2026-12-31: 판매자 승인 뒤 '취소 처리 중' 글자를 몰라 실패로 닫던 것 — 완료로도 읽지 않는다."""
+    raw = _fixture('musinsa_cancel_requested')
+    text = raw.replace('판매자 확인 후 처리 예정', '').replace('취소 요청', '취소 처리 중')
+    assert '취소 처리 중' in text and '판매자 확인 후 처리' not in text
+    assert classify_screen('musinsa', text, '202611252127200001')['state'] == 'cancel_pending'

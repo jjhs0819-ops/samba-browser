@@ -3,7 +3,7 @@
 // mode=check 는 절대 누르지 않는다. mode=cancel 은 VERIFIED·login·found·items==1·state==cancellable·buttons==1 일 때만 1번 누른다.
 // 판정 규칙(RULES·CONFIRM·VERIFIED)은 samba_agent/ops/cancel_screen.py 의 SITE_RULES·SITE_CONFIRM·SITE_VERIFIED 와 같은 값 — 드리프트 테스트가 비교한다.
 // 앱은 자동화 모드에서 confirm() 을 자동 '예' 한다(dialogs.ts).
-const RULES = {"segment": ["주문 상품 \\d+개", "결제 정보"], "items": "주문 상품 (\\d+)개", "buttons": ["주문 취소", "취소 요청"], "shipped": ["배송 완료", "배송중", "배송 중", "배송 준비 중", "구매 확정", "반품 요청", "반품 접수", "반품 완료", "교환 요청", "교환 접수", "교환 완료", "환불 완료"], "already_cancelled": ["취소 완료"], "cancel_pending": ["판매자 확인 후 처리", "취소 접수"], "cancellable": ["결제 완료", "상품 준비 중"]}
+const RULES = {"segment": ["주문 상품 \\d+개", "결제 정보"], "items": "주문 상품 (\\d+)개", "buttons": ["주문 취소", "취소 요청"], "shipped": ["배송 완료", "배송중", "배송 중", "배송 준비 중", "구매 확정", "반품 요청", "반품 접수", "반품 완료", "교환 요청", "교환 접수", "교환 완료", "환불 완료"], "already_cancelled": ["취소 완료"], "cancel_pending": ["판매자 확인 후 처리", "취소 접수", "취소 처리 중"], "cancellable": ["결제 완료", "상품 준비 중"]}
 const CONFIRM = ["취소 요청하기 (1개)", "취소하기 (1개)", "주문 취소하기 (1개)"]
 // 확인창('주문을 취소하시겠습니까?') 버튼 — 옆의 '취소'(창 닫기)는 넣지 않는다
 const MODAL = ["주문 취소 요청하기", "주문 취소하기", "확인"]
