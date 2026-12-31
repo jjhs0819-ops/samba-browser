@@ -20,6 +20,7 @@
 import type { WebContents } from 'electron'
 import type { PermissionMode } from '../../shared/settings'
 import { ensureDebuggerAttached, keepDebuggerAttached } from './emulation'
+import { humanBusy } from './human-activity'
 
 // 다음 도구 결과 앞에 붙는 안내의 최대 길이(장문 alert 가 결과를 밀어내지 않게)
 const DIALOG_MESSAGE_MAX = 300
@@ -53,6 +54,7 @@ const USER_FACING: DialogContext = { userFacing: true, repeated: false }
  * - alert 는 알림일 뿐이라 닫아서(accept) 흐름을 이어 간다
  * - confirm/beforeunload 는 "예" 가 곧 실행·이탈 동의다. full 모드에서만 자동 확인하고,
  *   guard 는 사용자에게 물어보며(수단이 없으면 취소), read_only 는 항상 취소한다
+ *   (guard 의 예외 하나: installDialogHandler 의 isPreapprovedConfirm)
  */
 export function decideDialog(
   type: string,
@@ -72,6 +74,42 @@ export function decideDialog(
     return { handle: true, accept: false, ask: mode === 'guard' }
   }
   return { handle: true, accept: true, ask: false }
+}
+
+// guard 모드에서도 묻지 않고 '예' 하는 확인창(사장님 승인 2026-12-24: 롯데온 주문취소의 이 문구 하나만).
+// 주소(호스트·경로)와 문구가 글자까지 똑같아야 한다 — 결제·2개 이상 취소·반품 등 다른 확인창은 그대로 묻는다.
+// 늘릴 때는 반드시 사장님 승인을 받는다
+const PREAPPROVED_CONFIRMS = [
+  {
+    host: 'www.lotteon.com',
+    path: '/p/order/claim/cancellation/orderCancellationAccept',
+    message: '선택한 1개 상품을 취소할까요?'
+  }
+] as const
+
+/** 미리 승인된 확인창인가. frameUrl(대화상자를 띄운 프레임)이 있으면 그것도 같은 화면이어야 한다 */
+export function isPreapprovedConfirm(
+  type: string,
+  message: string,
+  pageUrl: string,
+  frameUrl?: string
+): boolean {
+  if (type !== 'confirm') return false
+  const text = message.replace(/\s+/g, ' ').trim()
+  const at = (url: string, host: string, path: string): boolean => {
+    try {
+      const u = new URL(url)
+      return u.protocol === 'https:' && u.host === host && u.pathname === path
+    } catch {
+      return false
+    }
+  }
+  return PREAPPROVED_CONFIRMS.some(
+    (c) =>
+      text === c.message &&
+      at(pageUrl, c.host, c.path) &&
+      (!frameUrl || at(frameUrl, c.host, c.path))
+  )
 }
 
 /**
@@ -174,7 +212,7 @@ export function installDialogHandler(wc: WebContents, deps: DialogHandlerDeps): 
   const repeats = deps.repeats ?? sharedRepeats
   wc.debugger.on('message', (_event, method, params) => {
     if (method !== 'Page.javascriptDialogOpening') return
-    const p = params as { type?: string; message?: string }
+    const p = params as { type?: string; message?: string; url?: string }
     const type = p.type ?? 'alert'
     const message = String(p.message ?? '')
     const automation = deps.isAutomationActive()
@@ -182,7 +220,12 @@ export function installDialogHandler(wc: WebContents, deps: DialogHandlerDeps): 
       userFacing: deps.isUserFacing ? safeBool(deps.isUserFacing) : true,
       repeated: repeats.note(message)
     }
-    const decision = decideDialog(type, automation, deps.mode(), context)
+    let decision = decideDialog(type, automation, deps.mode(), context)
+    // 물어볼 차례(guard)인 확인창 중 미리 승인된 것만 바로 '예' 한다. read_only 는 여전히 취소,
+    // 사람이 방금 이 탭을 쓰고 있었으면(직접 취소하는 중) 예전처럼 묻는다
+    if (decision.ask && isPreapprovedConfirm(type, message, wc.getURL(), p.url) && !humanBusy(wc)) {
+      decision = { handle: true, accept: true, ask: false }
+    }
     // 어떤 대화상자를 어떻게 처리했는지 기록한다(문구 앞 60자만 — 비밀값이 섞일 일은 없다).
     // 어느 사이트·경로에서 떴는지도 남긴다(쿼리는 빼서 주문번호 같은 값이 남지 않게)
     console.info(
