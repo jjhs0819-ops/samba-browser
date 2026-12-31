@@ -162,6 +162,14 @@ def precheck(item: RobotCancelItem) -> tuple[str, str] | None:
     return None
 
 
+def _step_trail(screen: dict[str, object]) -> str:
+    """스크립트가 거친 단계만 — `note` 의 '| 후:' 앞. 화면 글자('· 화면 …')는 고객 정보라 뺀다."""
+    steps, found, _ = str(screen.get('note') or '').partition(' | 후:')
+    if not found:
+        return ''
+    return steps.split(' · 화면 ')[0].strip()[:150]
+
+
 def decide(item: RobotCancelItem, screen: dict[str, object] | None) -> tuple[str, str]:
     """스크립트 출력 → (outcome, reason). 순수함수이고 규칙은 적힌 순서대로 적용한다.
 
@@ -201,7 +209,8 @@ def decide(item: RobotCancelItem, screen: dict[str, object] | None) -> tuple[str
             return 'cancelled', ''
         if after == 'cancel_pending':
             return 'accepted', ''
-        return 'failed', '클릭 후 확인 안 됨'
+        trail = _step_trail(screen)
+        return 'failed', f'클릭 후 확인 안 됨({trail})' if trail else '클릭 후 확인 안 됨'
     # 7) 상태를 못 가리거나 취소 버튼 후보가 정확히 1개가 아니면 실패
     if state == 'unknown' or not state:
         return 'failed', '화면 상태를 가리지 못함'

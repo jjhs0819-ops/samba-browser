@@ -109,6 +109,15 @@ def test_decide_check모드에서_취소가능이면_누르지_않고_failed다(
     )
 
 
+def test_decide_확인_실패_사유에_거친_단계를_남기고_화면_글자는_뺀다():
+    note = '클릭 > 동의 체크 안 됨 > 안 누름(버튼 1) · 화면 /p/order 홍길동 | 후: 상품'
+    screen = _screen(clicked=True, after_state='cancellable', note=note)
+    assert decide(_item(), screen) == (
+        'failed',
+        '클릭 후 확인 안 됨(클릭 > 동의 체크 안 됨 > 안 누름(버튼 1))',
+    )
+
+
 def test_decide_cancel모드_클릭후_확인으로만_성공을_친다():
     assert decide(_item(), _screen(clicked=True, after_state='already_cancelled'))[0] == 'cancelled'
     assert decide(_item(), _screen(clicked=True, after_state='cancel_pending'))[0] == 'accepted'
