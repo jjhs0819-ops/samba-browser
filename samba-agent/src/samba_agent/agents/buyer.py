@@ -2222,6 +2222,13 @@ class BuyerAgent(AgentBase):
         if source_of(self.spec.name).signed_in_check and self._site_signed_in(account):
             self.note('로그인', f'{account} — 사이트 로그인 확인 스크립트로 로그인됨 확인')
             return
+        if any(w in out for w in _LOGIN_BUSY_WORDS):
+            # 세 번 다 화면이 안 떴다 — 비밀번호 문제가 아니라 사이트가 안 열리는 것(실기 2027-01-02 슈마커)
+            raise AgentFailure(
+                'needs_human',
+                f'소싱처 사이트 접속 불가({account}): {mask_text(out[:120])}',
+                FailReason.UNKNOWN,
+            )
         raise AgentFailure(
             'needs_human',
             f'로그인 실패({account}): {mask_text(out[:120])}',
@@ -3131,8 +3138,9 @@ class BuyerAgent(AgentBase):
         if source.direct_card:
             # 카드 직접 결제 소싱처(H몰): 포인트는 그 카드 즉시할인 기준금액(5만원)이 유지되는 선까지만(사용자 2026-09-27)
             prep_args.update({'points': 'keep_card_discount', 'card': source.direct_card})
-            if snap.get('order_tab'):
-                prep_args['tab'] = str(snap.get('order_tab'))
+        if snap.get('order_tab'):
+            # 스냅샷이 잡은 주문서를 지정한다 — 주문서가 둘이면 정돈이 어느 것인지 몰라 멈췄다(실기 2027-01-01 91C4FB)
+            prep_args['tab'] = str(snap.get('order_tab'))
         out = self.script_json(
             source.order_prep_script,
             prep_args,

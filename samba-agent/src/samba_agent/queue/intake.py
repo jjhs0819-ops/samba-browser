@@ -23,6 +23,9 @@ from samba_agent.ops import login_state
 from samba_agent.queue.db import JobQueue
 from samba_agent.wave.client import WaveClient, WaveError, WaveOrder, flag_text
 
+# 결제 전 단계에서 잠깐의 사정으로 닫힌 사유 — 다시 접수해도 재결제 위험이 없다
+_REQUEUE_REASONS = frozenset({str(FailReason.LOGIN_REQUIRED), str(FailReason.LOOKUP_DOWN)})
+
 if TYPE_CHECKING:
     from datetime import datetime
 
@@ -342,13 +345,14 @@ class Intake:
         슬랙 `이어서`(retry) 나 사람의 결정이다. 행 id 로 찾고, 행 id 가 없는 옛 행은 같은 상품주문번호면
         막되 done 이면 막지 않는다(이미 기입한 다른 행 — 실기 20261005DFA7D9 230 done 뒤 210 이 안 들어갔다).
 
-        예외는 하나 — 결제 전 '로그인 필요'로 멈춘 건(failed + login_required). 사람이 로그인하면 다시 사야 한다.
+        예외 — 결제 전 '로그인 필요'로 멈춘 건(failed + login_required). 사람이 로그인하면 다시 사야 한다.
         이 예외가 없어 롯데온 10건이 한 번만 시도되고 멈췄다(2026-12-27). 풀린 동안은 _login_blocked 가 막는다.
+        주문 조회 때 삼바 연결이 끊긴 건(failed + lookup_down)도 결제 전이라 같다(2027-01-03).
         """
         job = self._queue.find(order.order_no, order.wave_id)
         if job is None:
             return False
-        return not (job.state == 'failed' and job.error == str(FailReason.LOGIN_REQUIRED))
+        return not (job.state == 'failed' and job.error in _REQUEUE_REASONS)
 
     def _supported(self, order: OrderRef) -> bool:
         """이 소싱처를 맡을 구매 에이전트가 있는가.

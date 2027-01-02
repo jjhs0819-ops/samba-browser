@@ -13,6 +13,7 @@ from collections.abc import Callable, Mapping
 
 from samba_agent.agents.contracts import OrderRef
 from samba_agent.bridge.client import BridgeClient
+from samba_agent.failures import FailReason
 from samba_agent.sources import default_sources
 from samba_agent.wave.client import WaveClient, WaveError
 
@@ -106,6 +107,7 @@ def parse_order_fn(wave: 'WaveClient | None', bridge: BridgeClient) -> Callable[
     def parse(order_no: str, options: Mapping[str, str], key: str | None = None) -> OrderRef:
         """``key`` 는 삼바웨이브 행 id(있으면). 앱 스크립트 폴백은 상품주문번호로만 찾는다."""
         ref: OrderRef | None = None
+        down: WaveError | None = None  # 삼바 서버 연결 실패 — 앱 조회도 안 되면 이 사유를 올린다
         if wave is not None:
             try:
                 ref = lookup_order_api(wave, key or order_no)
@@ -113,8 +115,16 @@ def parse_order_fn(wave: 'WaveClient | None', bridge: BridgeClient) -> Callable[
                 raise  # 행이 여럿 — 앱 스크립트도 첫 행을 집을 뿐이라 넘어가지 않는다
             except (WaveError, ValueError) as e:
                 log.warning('삼바웨이브 조회 실패 — 앱 스크립트로 넘어간다: %s', e)
+                if isinstance(e, WaveError) and e.reason is FailReason.BRIDGE_DOWN:
+                    down = e
         if ref is None:
-            ref = lookup_order(bridge, order_no, options)
+            try:
+                ref = lookup_order(bridge, order_no, options)
+            except Exception as e:
+                # 삼바 화면도 같은 서버라 함께 안 뜬다 — '필드 누락'으로 덮으면 사람에게 넘어간다(실기 2027-01-02 3건)
+                if down is not None:
+                    raise down from e
+                raise
         return with_overrides(ref, options)
 
     return parse

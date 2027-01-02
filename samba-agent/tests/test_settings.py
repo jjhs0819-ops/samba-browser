@@ -29,7 +29,7 @@ def test_토큰이_없으면_실패한다(monkeypatch):
         load_settings(env_file=None)
 
 
-def test_실패_사유는_스펙_9종에_결제_중단·주문서_소실·결제규칙_정지·원가변동·머니부족을_더한_14종이다():
+def test_실패_사유는_스펙_9종에_결제_중단·주문서_소실·결제규칙_정지·원가변동·머니부족을_더한_목록이다():
     assert {r.value for r in FailReason} == {
         'out_of_stock',
         'margin',
@@ -48,6 +48,8 @@ def test_실패_사유는_스펙_9종에_결제_중단·주문서_소실·결제
         'market_cancelled',
         # 2026-12-21 사람만 로그인하는 소싱처(롯데온) 로그인 풀림 — 대기 후 다음 정각 재시도
         'login_required',
+        # 2027-01-03 결제 전 주문 조회 때 삼바 연결 끊김 — 다음 정각 재시도
+        'lookup_down',
     }
 
 

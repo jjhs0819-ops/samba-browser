@@ -1154,3 +1154,22 @@ def test_pay_rule_stop_은_알림을_보내지_않는다(tmp_path):
     alerts: list[str] = []
     _needs_human_worker(tmp_path, FailReason.PAY_RULE_STOP, '토스페이 할인이 최대', alerts)
     assert alerts == []
+
+
+def test_조회때_삼바_연결이_끊기면_다음_정각에_다시_집게_닫는다(setup):
+    """2027-01-02 16:02 서버 재시작 3분 사이 3건이 '확인 필요'로 남았다 — 결제 전이라 다시 사도 안전하다."""
+    from samba_agent.wave.client import WaveError
+
+    q, log, sent, make = setup
+    q.enqueue('A1', 'intake', {'source': 'MUSINSA'}, 'ts1')
+    w = make(gate=False)
+
+    def down(_job):
+        raise WaveError(FailReason.BRIDGE_DOWN, '삼바웨이브 연결 실패: ConnectError')
+
+    w.d.parse_order = down  # type: ignore[method-assign]
+    job = w.tick()
+    assert (job.state, job.error) == ('failed', str(FailReason.LOOKUP_DOWN))
+    assert log == []
+    assert not any('사람 확인 필요' in s for s in sent)
+    assert any('다음 정각' in s for s in sent)

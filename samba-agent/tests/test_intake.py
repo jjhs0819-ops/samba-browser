@@ -509,3 +509,14 @@ def test_로그인_상태가_낡았으면_확인용_한_건만_접수한다(setu
     )
     assert intake.run_once().enqueued == 2  # 롯데온 1건 + 무신사 1건
     assert (q.get('L1').state, q.get('L2').state, q.get('M1').state) == ('queued', 'failed', 'queued')
+
+
+def test_삼바_연결_끊김으로_닫힌_주문은_다시_접수하고_결제단계_끊김은_안_한다(setup):
+    q, _slack, make = setup
+    for no, reason in (('D1', FailReason.LOOKUP_DOWN), ('D2', FailReason.BRIDGE_DOWN)):
+        job, _ = q.enqueue(no, 'intake', {'source': 'MUSINSA'}, 'ts0')
+        q.finish(job.id, 'failed', error=str(reason))
+    intake, _w = make([wave_order('D1'), wave_order('D2')])
+    assert intake.run_once().enqueued == 1
+    assert q.get('D1').state == 'queued'
+    assert q.get('D2').state == 'failed'

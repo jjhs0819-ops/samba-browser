@@ -1,16 +1,16 @@
 const START = Date.now()
-const late = ms => Date.now() - START > ms
-const num = s => Number(String(s || '').replace(/[^\d]/g, '') || 0)
-const lines = s => s.tree.split('PAGE TEXT')[0].split('\n').filter(l => /^\[\d+\]/.test(l))
-const valOf = l => ((l || '').match(/value="([^"]*)"/) || [])[1] || ''
-const isOrderUrl = u => /^https:\/\/(abcmart|grandstage)\.a-rt\.com\/order(?:[?#]|$)/.test(u || '')
+const late=ms=>Date.now()-START>ms
+const num=s=>Number(String(s||'').replace(/[^\d]/g,'')||0)
+const lines=s=>s.tree.split('PAGE TEXT')[0].split('\n').filter(l => /^\[\d+\]/.test(l))
+const valOf=l=>((l||'').match(/value="([^"]*)"/)||[])[1]||''
+const isOrderUrl=u=>/^https:\/\/(abcmart|grandstage)\.a-rt\.com\/order(?:[?#]|$)/.test(u || '')
 const profile = String(args.profile || '').trim().toLowerCase().split('@')[0]
 const oTab = String(args.tab || args.order_tab || '')
 if (!profile && !oTab) return { ok: false, note: 'no profile' }
 const exp = typeof args.expect === 'string' ? { name: args.expect } : args.expect || {}
 const productOf = t => { const m = t.match(/배송 상품 (.{2,160}?) ([^\s\/]{1,20})\s*\/\s*(\d+)\s*개/); return m ? { name: m[1], option: m[2] } : null }
 const GENERIC = new Set('나이키 아디다스 뉴발란스 푸마 반스 컨버스 리복 아식스 휠라 스케쳐스 크록스 머렐 NIKE ADIDAS PUMA VANS CONVERSE REEBOK ASICS FILA SKECHERS CROCS MERRELL 매장정품 정품 신발 운동화 스니커즈 남성 여성 공용 남녀공용 키즈 아동'.split(' '))
-const words = s => String(s || '').split(/[\s\/()\[\],·_:-]+/).filter(w => ((/[가-힣]/.test(w) && w.length >= 2) || w.length >= 4) && !/^\d+$/.test(w) && !GENERIC.has(w.toUpperCase()))
+const words=s=>String(s||'').split(/[\s\/()\[\],·_:-]+/).filter(w => ((/[가-힣]/.test(w) && w.length >= 2) || w.length >= 4) && !/^\d+$/.test(w) && !GENERIC.has(w.toUpperCase()))
 function matches(p, extra) {
 if (!exp.name && !exp.option) return true
 if (!p) return false
@@ -45,17 +45,17 @@ if (matches(p, await korName())) hit.push({ id: t.id, product: p })
 if (hit.length !== 1) return { ok: false, note: hit.length ? `탭 ${hit.length}개(${profile})` : seen ? 'form mismatch' : `주문서 탭 없음(${profile})` }
 tabId = hit[0].id
 async function focus() { try { await tabs.switch(tabId) } catch (e) {} }
-const clickId = async id => { if (id == null || id < 0) return false; await focus(); await page.click(id); return true }
-const findTab = async label => { await focus(); const m = String(await page.find(label)).match(new RegExp(`\\[(\\d+)\\] tab "${label}"`)); return m ? parseInt(m[1]) : -1 }
+const clickId=async id=>{if(id==null||id<0)return false;await focus();await page.click(id);return true}
+const findTab=async label=>{await focus();const m=String(await page.find(label)).match(new RegExp(`\\[(\\d+)\\] tab "${label}"`)); return m ? parseInt(m[1]) : -1 }
 const notes = []
 const LABEL = ['일반쿠폰', '플러스쿠폰']
 const amounts = async () => {
 await focus()
 const t = await text('#tabPopupCoupon1')
 const g = t.match(/일반쿠폰 .*?([\d,]+)원 플러스쿠폰/), p = t.match(/플러스쿠폰 .*?([\d,]+)원 쿠폰 할인금액/), d = t.match(/쿠폰 할인금액 ([\d,]+)원/)
-return { general: g ? num(g[1]) : 0, plus: p ? num(p[1]) : 0, discount: d ? num(d[1]) : 0 }
+return {general:g?num(g[1]):0,plus:p?num(p[1]):0,discount:d?num(d[1]):0}
 }
-let a = { general: 0, plus: 0, discount: 0 }
+let a={general:0,plus:0,discount:0}
 await focus()
 if ((await cbs()).some(l => /\] combobox/.test(l)) || ((await clickId(await page.idOf('쿠폰적용'))) && (await waitCb(5000)))) {
 if (await clickId(await findTab('다운로드'))) {
@@ -104,7 +104,7 @@ for (const o of list.length > 1 ? list : []) {
 if (late(55000)) break
 if (!(await open(n)) || !(await pick(o, n))) continue
 const x = await amounts()
-const amt = n === 0 ? x.general : x.plus
+const amt=n===0?x.general:x.plus
 if (amt > bestAmt) { bestAmt = amt; best = o }
 }
 if (best && (await open(n))) {
@@ -126,15 +126,17 @@ let pts = await readPts()
 // 포인트(사용자 10-22): 포인트 빼기 전 금액이 10만원 초과일 때만 1만P, 아니면 안 씀
 const tot = num(((await text()).match(/총\s*결제예정금액\s*([\d,]+)\s*원/) || [])[1]) + pts.used
 const want = tot > 100000 && pts.bal + pts.used >= 10000 ? 10000 : 0
-if (pts.used !== want) {
+for (const w of [want, want, 0]) {
+if (pts.used === want || pts.used === w) break
 await focus()
 const bl = lines(await page.get({ selector: 'input[placeholder*="100 단위"]', interactive: true }))[0]
-if (bl) { await page.type(parseInt(bl.slice(1)), String(want), false); await sleep(300) }
-if (await clickId(await page.idOf('포인트 적용'))) for (let i = 0; i < 40 && (await readPts()).used !== want; i++) await sleep(250)
+if (bl) { await page.type(parseInt(bl.slice(1)), String(w), false); await sleep(300) }
+if (await clickId(await page.idOf('포인트 적용'))) for (let i = 0; i < 24 && (await readPts()).used !== w; i++) await sleep(250)
 pts = await readPts()
-if (pts.used !== want) return { ok: false, total: null, points_used: pts.used, note: `포인트 ${want} 적용 실패(현재 ${pts.used})` }
 }
-notes.push(`포인트 ${pts.used}(전 ${tot})`)
+// 두 번 해도 안 먹으면 포인트 없이(27-01-03)
+if (pts.used && pts.used !== want) return { ok: false, total: null, points_used: pts.used, note: `포인트 ${want} 적용 실패(현재 ${pts.used})` }
+notes.push(`포인트 ${pts.used}(전 ${tot})` + (pts.used < want ? ' 적용 안 됨' : ''))
 const t = await text()
 const tm = t.match(/총\s*결제예정금액\s*([\d,]+)\s*원/)
 if (!tm) return { ok: false, total: null, note: '결제예정금액 못 읽음' }

@@ -23,6 +23,7 @@ from samba_agent.agents.payer import FORCE_MONEY_MARK
 from samba_agent.queue.tabs import TabJanitor
 from samba_agent.sources import default_sources
 from samba_agent.supervisor.approval import resume_command
+from samba_agent.wave.client import WaveError
 from samba_agent.wave.flags import auto_cancel_evidence
 
 THREAD_PREFIX = 'job:'
@@ -183,6 +184,11 @@ class Worker:
             order = self.d.parse_order(job)
         except Exception as e:  # noqa: BLE001 — 조회 실패 사유는 다양하다(브릿지·JSON·누락 필드)
             msg = mask_text(str(e))[:300]
+            if isinstance(e, WaveError) and e.reason is FailReason.BRIDGE_DOWN:
+                # 삼바 서버가 잠깐 끊겼다 — 결제 전이라 failed 로 닫아 자동 수집이 다음 정각에 다시 집게 한다
+                self.d.queue.finish(job.id, 'failed', error=str(FailReason.LOOKUP_DOWN))
+                self.d.report(job, f'{job.order_no} 삼바 연결 안 됨 — 대기, 다음 정각에 다시 집는다')
+                return self.d.queue.get_by_id(job.id)
             self.d.queue.finish(job.id, 'needs_human', error=f'주문 조회 실패: {msg}')
             self.d.report(job, f'주문 조회 실패 — 사람 확인 필요: {msg}')
             return self.d.queue.get_by_id(job.id)

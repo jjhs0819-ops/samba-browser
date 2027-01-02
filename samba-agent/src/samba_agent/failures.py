@@ -29,4 +29,6 @@ class FailReason(StrEnum):
     # 사람만 로그인할 수 있는 소싱처(롯데온)의 로봇 프로필 로그인이 풀렸다 — 아이디·비번을 넣지 않고 멈춘다.
     # 사람이 다시 로그인하면 다음 정각에 다시 집는다(2026-12-21)
     LOGIN_REQUIRED = 'login_required'
+    # 결제 전 주문 조회 때 삼바 서버에 연결이 안 됐다(재시작 등) — 다음 정각에 다시 집는다(2027-01-03)
+    LOOKUP_DOWN = 'lookup_down'
     UNKNOWN = 'unknown'
